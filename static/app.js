@@ -8,6 +8,8 @@
     tab: "data", busy: false, loadVersion: 0, newRubrics: new Set(), newRuns: new Set(),
     experiments: null, experimentsLoading: false,
     research: null, researchLoading: false, probe: null, probeLoading: false,
+    tauGuide: null, coding: null, codingLoading: false, codingTask: null, codingTaskVersion: 0,
+    chinese: null, chineseLoading: false, chineseTrajectoryId: null,
   };
   const methods = {
     rules: { name: "仅任务规则", description: "不选择支持轨迹，作为仅依赖任务说明与规则的对照。" },
@@ -117,7 +119,7 @@
     renderStatus();
   }
   function isFixture() { return state.task?.provenance?.kind === "fixture"; }
-  function liveAvailable() { return Boolean(state.status?.live_configured); }
+  function liveAvailable() { return Boolean(state.status?.live_configured) && !state.status?.api_disabled; }
   function trajectories(role) { return (state.task?.trajectories || []).filter((item) => !role || item.role === role); }
   function hasFeatures() {
     const supports = trajectories("support");
@@ -163,12 +165,12 @@
   function renderStatus() {
     const status = state.status;
     $("connection-badge").className = `badge ${status ? (liveAvailable() ? "success" : "neutral") : "danger"}`;
-    $("connection-badge").textContent = status ? (liveAvailable() ? "模型 API 可用" : "本地浏览模式") : "服务未连接";
+    $("connection-badge").textContent = status ? (status.api_disabled ? "Codex 离线实验 · API 已禁用" : liveAvailable() ? "模型 API 可用" : "本地浏览模式") : "服务未连接";
     const entries = status ? [
-      ["模型配置", liveAvailable() ? "已配置" : "未就绪"],
-      ["模型", status.model || "未指定"],
-      ["调用上限", `$${number(status.budget_usd, 4)}`],
-      ["已计费用", `$${number(status.spent_usd, 4)}`],
+      ["本轮模式", status.api_disabled ? "Codex 离线记录" : liveAvailable() ? "模型 API 可用" : "本地浏览"],
+      ["历史 API 模型", status.model || "未指定"],
+      ["历史调用上限", `$${number(status.budget_usd, 4)}`],
+      ["历史账本费用", `$${number(status.spent_usd, 4)}`],
     ] : [["服务", "无法读取状态"]];
     replace($("runtime-status"), ...entries.flatMap(([key, value]) => [node("dt", "", key), node("dd", "", value)]));
     updateControls();
@@ -182,7 +184,8 @@
       return;
     }
     for (const task of state.summaries) {
-      const option = node("option", "", task.title || task.id);
+      const guide = state.tauGuide?.tasks?.[task.id];
+      const option = node("option", "", guide ? `${guide.title_zh} · ${task.id}` : task.title || task.id);
       option.value = task.id;
       $("task-select").append(option);
     }
@@ -191,8 +194,11 @@
   function renderWorkspaceHeading() {
     const experiment = state.tab === "experiments";
     const research = state.tab === "research";
-    $("workspace-title").textContent = research ? "方案与诊断" : experiment ? "批量实验与参考复核" : state.task?.title || state.task?.id || "从执行记录，到可检查的评测准则";
-    $("workspace-description").textContent = research ? "从真实记录区分问题来源，在有限候选空间中展示准则生成机制。" : experiment ? "查看真实批量进展、强模型参考一致性与已记录费用。" : "先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。";
+    const coding = state.tab === "coding", chinese = state.tab === "chinese";
+    const guide = state.tauGuide?.tasks?.[state.task?.id];
+    $("workspace-title").textContent = coding ? "Coding 先导验证" : chinese ? "中文工具调用案例" : research ? "方案与诊断" : experiment ? "批量实验与参考复核" : guide?.title_zh || state.task?.title || state.task?.id || "从执行记录，到可检查的评测准则";
+    $("workspace-description").textContent = coding ? "公开轨迹、强提示词对照和候选筛选：分别查看有无增量及其证据。" : chinese ? "点披萨并记录花费：任务来自公开数据，工具在本地执行，来源性质明确标注。" : research ? "从真实记录区分问题来源，在有限候选空间中展示准则生成机制。" : experiment ? "查看真实批量进展、强模型参考一致性与已记录费用。" : "先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。";
+    document.querySelector(".app-layout").classList.toggle("standalone-view", coding || chinese);
   }
   function renderTaskSidebar() {
     renderWorkspaceHeading();
@@ -223,9 +229,19 @@
     const heading = node("div", "context-head");
     heading.append(node("h4", "", "可见任务目标"), badge(task.id));
     const goal = node("div");
-    goal.append(heading, node("p", "goal prose", textValue(task.goal)));
+    const guide = state.tauGuide?.tasks?.[task.id];
+    const domain = state.tauGuide?.domains?.[task.domain];
+    goal.append(heading, node("p", "goal prose", guide?.goal_zh || textValue(task.goal)));
+    if (guide) {
+      goal.append(node("p", "reading-focus", `阅读重点：${guide.focus}`), details("查看英文任务原文", node("p", "prose small", textValue(task.goal))));
+      goal.append(node("p", "muted small", state.tauGuide.notice));
+    }
     body.append(goal);
-    body.append(details("任务政策与工具说明", (() => {
+    if (domain) {
+      const policy = details("中文政策要点 · 不是新增评分标准", bulletList(domain.policy_points));
+      policy.open = true; body.append(policy);
+    }
+    body.append(details(domain ? "查看完整英文政策与工具原文" : "任务政策与工具说明", (() => {
       const block = node("div");
       block.append(node("p", "prose small", textValue(task.policy)));
       if (task.tools?.length) block.append(details(`工具说明 · ${task.tools.length} 项`, pre(task.tools)));
@@ -282,15 +298,33 @@
     header.append(title, badge(trajectory.role === "query" ? "Query · 不参与生成" : "Support · 可参与生成", trajectory.role));
     const timeline = node("ol", "timeline");
     const highlightedIds = new Set(highlighted.map(String));
+    const guide = state.tauGuide?.trajectories?.[trajectory.id];
+    const toolNames = state.tauGuide?.domains?.[state.task?.domain]?.tool_names || {};
+    if (guide) container.append(node("div", "info-block", guide.summary));
+    if (guide?.key_events) {
+      const jump = node("div", "reading-jumps");
+      jump.append(node("span", "muted small", "中文关键事件："));
+      for (const id of Object.keys(guide.key_events)) jump.append(button(id, "quiet compact", () => {
+        const target = Array.from(container.querySelectorAll("[data-step-id]")).find((row) => row.dataset.stepId === id);
+        if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
+      }));
+      container.append(jump);
+    }
     for (const [index, step] of (trajectory.steps || []).entries()) {
       const id = String(step.id ?? index);
       const role = step.role || "environment";
       const row = node("li", `step ${["tool", "user", "assistant"].includes(role) ? role : "environment"}${highlightedIds.has(id) ? " highlight" : ""}`);
       row.dataset.stepId = id;
       const top = node("div", "step-top");
-      top.append(node("span", "step-label", `${roleNames[role] || role}${step.tool_name ? ` · ${step.tool_name}` : ""}`), node("span", "step-id", id));
+      top.append(node("span", "step-label", `${roleNames[role] || role}${step.tool_name ? ` · ${toolNames[step.tool_name] || step.tool_name}` : ""}`), node("span", "step-id", id));
       row.append(top);
-      if (step.content !== undefined && step.content !== null && step.content !== "") row.append(node("div", "step-content", textValue(step.content)));
+      const translation = guide?.key_events?.[id];
+      if (translation) row.append(node("div", "step-translation", translation));
+      if (step.content !== undefined && step.content !== null && step.content !== "") {
+        const original = node("div", "step-content", textValue(step.content));
+        row.append(translation || (domainGuideAvailable() && role === "system") ? details("查看英文原文", original) : original);
+      }
+      if (step.tool_name && toolNames[step.tool_name]) row.append(node("p", "muted small", step.tool_name));
       if (step.arguments !== undefined && step.arguments !== null) {
         const block = details("调用参数", pre(step.arguments));
         block.open = true;
@@ -311,6 +345,12 @@
   }
   function renderDataTimeline() {
     renderTimeline(trajectories().find((item) => item.id === state.trajectoryId), $("timeline-container"), $("timeline-header"));
+  }
+  function domainGuideAvailable() { return Boolean(state.tauGuide?.domains?.[state.task?.domain]); }
+  function bulletList(items) {
+    const list = node("ul", "research-list");
+    for (const item of Array.isArray(items) ? items : []) list.append(node("li", "", typeof item === "string" ? item : item.text || item.description || textValue(item)));
+    return list;
   }
   function metric(label, value, description) {
     const element = node("div", "metric");
@@ -432,6 +472,7 @@
     let explanation = mode === "fixture"
       ? "确定性人工示例，不调用模型；结果仅用于检查流程与界面。"
       : "调用配置的模型生成准则；服务器保存选样材料，并冻结生成版本。实际调用受本地费用上限约束。";
+    if (state.status?.api_disabled && mode !== "fixture") explanation = "本轮已禁用模型 API。这里保留历史冻结版本；新增 Codex 实验请查看“Coding 先导”。";
     if (["coverage", "relations", "prompt"].includes(method) && !hasFeatures()) {
       explanation += " 当前支持弱标注尚未齐备，请到“预算选样”完成预处理，或选择仅任务规则、随机方法。";
     }
@@ -608,7 +649,7 @@
     $("select-button").textContent = method === "prompt" ? "运行提示选样（API）" : "计算选样";
     $("select-button").title = selectionReady ? "按当前配置选择完整支持轨迹" : "覆盖与关系方法需要全部支持轨迹的弱标注，可先预处理或改用随机、仅规则方法";
     $("annotate-button").disabled = busy || !task || fixture || !live || !trajectories("support").length || Boolean(state.rubrics.length);
-    $("annotate-button").title = fixture ? "人工示例已有演示特征，不进行真实标注" : state.rubrics.length ? "已有冻结准则，重新标注需要导入新的任务版本" : live ? "调用模型提取候选要求与支持轨迹弱标注，计入费用" : "需要配置模型 API、供应商单价与正数费用上限";
+    $("annotate-button").title = fixture ? "人工示例已有演示特征，不进行真实标注" : state.status?.api_disabled ? "本轮已禁用模型 API；历史弱标注仍可查看" : state.rubrics.length ? "已有冻结准则，重新标注需要导入新的任务版本" : live ? "调用模型提取候选要求与支持轨迹弱标注，计入费用" : "模型 API 当前不可用";
     const fixtureOption = $("generation-mode").querySelector('option[value="fixture"]');
     const liveOption = $("generation-mode").querySelector('option[value="live"]');
     fixtureOption.disabled = !fixture;
@@ -617,14 +658,14 @@
     if (!fixture && $("generation-mode").value === "fixture") $("generation-mode").value = "live";
     $("generation-mode").disabled = busy || !task || (!fixture && !live);
     $("generate-button").disabled = busy || !task || !selectionReady || (method === "prompt" && (!live || fixture)) || ($("generation-mode").value === "fixture" ? !fixture : !live);
-    $("generate-button").title = !fixture && !live ? "公开数据生成准则需要可用模型 API 与费用上限" : "使用当前选样方法、预算与随机种子生成冻结版本";
+    $("generate-button").title = !fixture && !live ? "本地回放模式；新增 Codex 记录请查看 Coding 先导" : "使用当前选样方法、预算与随机种子生成冻结版本";
     $("configuration-hint").hidden = !task || fixture || live;
-    $("configuration-hint").textContent = "当前模型 API 未就绪。请在本地配置接口、模型、密钥、供应商单价及费用上限后重启服务，再点击“刷新数据与状态”。现在仍可浏览、导入、导出数据并回放已保存的准则和评价；不会生成替代的假评分。";
+    $("configuration-hint").textContent = state.status?.api_disabled ? "本轮使用 Codex 完成实验，模型 API 已禁用。可浏览、导出并回放已有准则和判断；新增实验在“Coding 先导”单独展示。" : "当前处于本地浏览模式，可浏览、导出并回放已有准则和判断。缺失的生成或评分记录保持缺失。";
     for (const id of ["evaluation-rubric", "evaluation-query"]) $(id).disabled = busy || !task;
     const rubric = evaluateRubric();
     const canEvaluate = rubric && rubric.frozen && $("evaluation-query").value && (rubric.mode === "fixture" ? fixture : live);
     $("evaluate-button").disabled = busy || !canEvaluate;
-    $("evaluation-mode-note").textContent = rubric ? (rubric.mode === "fixture" ? "人工示例 · 确定性流程验证" : live ? "模型 API · 费用计入本地上限" : "该版本需要配置模型 API 后才能评价新轨迹") : "只有独立 Query 轨迹可在这里评价";
+    $("evaluation-mode-note").textContent = rubric ? (rubric.mode === "fixture" ? "人工示例 · 确定性流程验证" : live ? "模型 API · 费用计入本地上限" : "历史判断可回放；本轮不通过模型 API 评价新轨迹") : "只有独立 Query 轨迹可在这里评价";
     renderGenerationConfig();
   }
   function reported(value, suffix = "") {
@@ -1011,6 +1052,323 @@
     catch (error) { $("probe-status").textContent = error.message; }
     finally { state.probeLoading = false; updateProbeControls(); $("research-refresh").disabled = false; }
   }
+
+  const pilotMethods = [
+    { id: "A", name: "任务与仓库", text: "仅任务说明与固定仓库上下文，使用强提示生成准则。" },
+    { id: "B", name: "再看最终补丁", text: "加入相同 Support 的最终补丁，检查代码产物的信息。" },
+    { id: "C", name: "再看完整轨迹", text: "加入完整 Support，检查执行过程是否有额外信息。" },
+    { id: "D", name: "强提示与反思", text: "相同信息下，使用检查与反思作为更强对照。" },
+    { id: "E", name: "简单规则组合", text: "相同信息加固定规则，检查提升是否只是规则叠加。" },
+    { id: "F", name: "候选解释筛选", text: "本轮每组仅一个候选，实际只编译准则；筛选机制尚未得到检验。" },
+  ];
+  function readable(value, fallback = "未记录") {
+    return value === undefined || value === null ? fallback : typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : textValue(value);
+  }
+  function dataCard(title, ...children) {
+    const card = node("section", "card pilot-card");
+    card.append(node("h4", "", title), ...children.filter(Boolean));
+    return card;
+  }
+  function provenanceLinks(records) {
+    const container = node("div", "pilot-sources");
+    for (const record of Array.isArray(records) ? records : records ? [records] : []) {
+      if (typeof record === "string") { container.append(node("p", "small", record)); continue; }
+      const row = node("div", "pilot-source");
+      row.append(node("strong", "", record.name || record.id || "公开来源"));
+      const link = linkedSource(record.url || record.source_url || record.dataset_url, "打开原始来源 ↗");
+      if (link) row.append(link);
+      for (const key of ["observed", "not_established", "license", "selection_reason"]) {
+        if (record[key]) row.append(node("p", "small", (key === "not_established" ? "尚未核实：" : key === "license" ? "许可：" : "") + readable(record[key])));
+      }
+      if (record.revision) row.append(node("p", "experiment-fingerprint", "版本：" + record.revision));
+      container.append(row);
+    }
+    return container;
+  }
+  function downloadRecord(data, name) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob), link = document.createElement("a");
+    link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function criteriaRows(rubric) {
+    if (Array.isArray(rubric)) return rubric;
+    return rubric?.criteria || rubric?.rubric?.criteria || [];
+  }
+  function criterionCards(criteria) {
+    const list = node("div", "criteria-list pilot-criteria");
+    for (const criterion of criteria || []) {
+      const card = node("article", "criterion-card");
+      if (typeof criterion === "string") { card.append(node("p", "", criterion)); list.append(card); continue; }
+      card.append(node("h4", "", readable(criterion.text || criterion.criterion || criterion.description || criterion.title)));
+      if (criterion.id || criterion.criterion_id) card.append(badge(criterion.id || criterion.criterion_id));
+      const fields = node("dl", "definition-grid");
+      for (const [label, value] of [["依据", criterion.source || criterion.source_quote || criterion.source_spans], ["适用条件", criterion.condition || criterion.applicability], ["所需证据", criterion.evidence_needed || criterion.evidence], ["满足", criterion.satisfied_when], ["违反", criterion.violated_when], ["证据不足", criterion.unknown_when], ["判断规则", criterion.decision_rule || criterion.rule]]) {
+        if (value !== undefined) fields.append(node("dt", "", label), node("dd", "", readable(value)));
+      }
+      card.append(fields); list.append(card);
+    }
+    return list;
+  }
+  async function loadCoding() {
+    if (state.codingLoading) return;
+    state.codingLoading = true; $("coding-refresh").disabled = true;
+    try {
+      state.coding = await api("/api/coding-pilot"); renderCoding();
+      const tasks = state.coding.tasks || [];
+      if (tasks.length) await loadCodingTask(state.codingTask?.id && tasks.some((row) => row.id === state.codingTask.id) ? state.codingTask.id : tasks[0].id);
+    } catch (error) { replace($("coding-overview"), empty("先导记录暂时无法读取", error.message)); }
+    finally { state.codingLoading = false; $("coding-refresh").disabled = false; }
+  }
+  function renderCoding() {
+    const data = state.coding, container = $("coding-overview");
+    if (!data) return;
+    replace(container);
+    const top = dataCard(data.title || "公开 coding agent 轨迹先导");
+    top.append(badge("Codex 实验记录 · 不调用模型 API", "query"));
+    if (data.status) top.append(node("p", "small", typeof data.status === "object" ? data.status.label || data.status.message || readable(data.status) : data.status));
+    if (data.notice) top.append(node("p", "prose", data.notice));
+    const summaries = data.results?.conclusions || data.results?.summary || data.conclusions;
+    if (typeof summaries === "string") top.append(node("p", "pilot-conclusion", summaries));
+    else if (Array.isArray(summaries)) top.append(bulletList(summaries));
+    else top.append(node("p", "muted", "结论只依据已保存的对照结果；尚未完成或缺少参考的部分不会显示为零分。"));
+    container.append(top);
+    const methods = node("div", "pilot-methods");
+    for (const method of pilotMethods) {
+      const card = node("article", "pilot-method");
+      card.append(badge(method.id, ["D", "E"].includes(method.id) ? "query" : "neutral"), node("h4", "", method.name), node("p", "", method.text));
+      methods.append(card);
+    }
+    container.append(methods);
+    const results = data.results || {};
+    const comparisons = results.comparisons || [];
+    if (comparisons.length) {
+      const rows = comparisons.map((row) => [
+        row.label || row.comparison || row.id || "对照",
+        readable(row.metric || row.measure),
+        readable(row.difference ?? row.delta),
+        readable(row.interval || row.ci),
+        readable(row.interpretation || row.conclusion || row.note),
+      ]);
+      container.append(dataCard("逐项对照结果", experimentTable(["对照", "指标", "差异", "不确定区间", "解释"], rows, "Coding 先导配对比较")));
+    }
+    const methodResults = Array.isArray(results.methods) ? results.methods : Array.isArray(results.method_results) ? results.method_results : [];
+    if (methodResults.length) {
+      const list = node("div", "pilot-result-grid");
+      for (const result of methodResults) {
+        const card = dataCard((result.method_id || result.method || result.id || "") + " · " + (result.name || "已保存结果"));
+        if (result.summary || result.note) card.append(node("p", "prose", readable(result.summary || result.note)));
+        const values = result.metrics || result;
+        const fieldNames = { violation_miss_rate: "违规未检出率", false_violation_rate: "银标准非违规项误罚率", silver_agreement: "银标准一致率", unknown_rate: "弃判率", missing_rate: "缺失率", evidence_locator_error_rate: "引用位置／原文错误率", semantic_evidence_error_rate: "证据语义错误率（未测）", omission_rate: "准则遗漏率", partial_coverage_rate: "部分覆盖率", unsupported_criterion_rate: "无依据准则率", reference_coverage: "参考覆盖", completed: "完成数", expected: "预定数", unknown: "证据不足", failed: "失败数" };
+        const pairs = Object.entries(fieldNames).filter(([key]) => values[key] !== undefined);
+        if (pairs.length) {
+          const dl = node("dl", "definition-grid");
+          pairs.forEach(([key, label]) => dl.append(node("dt", "", label), node("dd", "", values[key] === null ? "不可计算／未测" : typeof values[key] === "number" && (key.endsWith("rate") || key.includes("coverage") || key === "silver_agreement") ? (100 * values[key]).toFixed(1) + "%" : readable(values[key]))));
+          card.append(dl);
+        }
+        card.append(details("查看本组原始统计", pre(result))); list.append(card);
+      }
+      container.append(list);
+    }
+    if (!comparisons.length && !methodResults.length) container.append(empty("尚无可展示的正式对照统计", "任务材料或生成记录可以先查看。未完成、缺少参考或不适用的指标保持缺失，不补造方法排名。"));
+    if (data.limitations?.length || results.limitations?.length) container.append(dataCard("结论的适用范围", bulletList(data.limitations || results.limitations)));
+    if (data.protocol) container.append(details("查看冻结协议与公平对照设置", pre(data.protocol)));
+    if (data.manifest) container.append(details("查看来源、数据划分与校验记录", pre(data.manifest)));
+    container.append(button("导出本地实验概览 JSON", "secondary", () => downloadRecord(data, "coding-pilot-overview.json")));
+    const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    $("coding-task-controls").hidden = !tasks.length;
+    replace($("coding-task-select"));
+    for (const task of tasks) {
+      const option = node("option", "", task.title_zh || task.problem_zh || task.id);
+      option.value = task.id; $("coding-task-select").append(option);
+    }
+    if (!tasks.length) replace($("coding-task-detail"));
+  }
+  async function loadCodingTask(id) {
+    if (!id) return;
+    const version = ++state.codingTaskVersion;
+    $("coding-task-select").value = id;
+    replace($("coding-task-detail"), node("p", "muted", "正在读取所选任务的本地记录…"));
+    try {
+      const result = await api("/api/coding-pilot/tasks/" + encodeURIComponent(id));
+      if (version !== state.codingTaskVersion) return;
+      state.codingTask = result.task || result; renderCodingTask();
+    } catch (error) {
+      if (version === state.codingTaskVersion) replace($("coding-task-detail"), empty("任务详情暂时无法读取", error.message));
+    }
+  }
+  function renderCodingTask() {
+    const task = state.codingTask, container = $("coding-task-detail");
+    replace(container);
+    const head = dataCard(task.title_zh || task.id || "代码任务");
+    head.append(node("p", "prose", task.problem_zh || task.problem || task.problem_statement || "任务说明未记录。"));
+    if (task.problem_zh && (task.problem || task.problem_statement)) head.append(details("查看英文任务原文", node("p", "prose small", task.problem || task.problem_statement)));
+    if (task.source) head.append(provenanceLinks(Array.isArray(task.source) ? task.source : [task.source]), details("来源与版本原始字段", pre(task.source)));
+    container.append(head);
+    const rubrics = Array.isArray(task.rubrics) ? task.rubrics : task.rubrics ? Object.entries(task.rubrics).map(([method, value]) => ({ method, ...value })) : [];
+    const rubricBlock = dataCard("各组冻结准则");
+    for (const rubric of rubrics) {
+      const content = node("div");
+      if (rubric.notice || rubric.status) content.append(node("p", "small", readable(rubric.notice || rubric.status)));
+      const criteria = criteriaRows(rubric);
+      content.append(criteria.length ? criterionCards(criteria) : node("p", "muted small", "此记录未提供准则条目，保留原始记录供核查。"), details("生成与冻结记录", pre(rubric)));
+      rubricBlock.append(details((rubric.method_id || rubric.method || rubric.id || "未标记组别") + " · " + criteria.length + " 项", content));
+    }
+    if (!rubrics.length) rubricBlock.append(node("p", "muted", "该任务尚无已保存的冻结准则。"));
+    container.append(rubricBlock);
+    const traces = [...(task.supports || []), ...(task.queries || [])];
+    const traceCard = dataCard("轨迹与最终补丁");
+    if (!traces.length) traceCard.append(node("p", "muted", "该任务尚无可展示轨迹。"));
+    else {
+      const field = node("div", "field"), select = node("select"), display = node("div", "pilot-trace-display");
+      select.id = "coding-trajectory-select";
+      const label = node("label", "", "选择生成用或独立被评轨迹"); label.htmlFor = select.id;
+      for (const tr of traces) {
+        const option = node("option", "", (tr.role === "support" || (task.supports || []).some((r) => r.id === tr.id) ? "Support · " : "Query · ") + (tr.model || "") + " · " + tr.id);
+        option.value = tr.id; select.append(option);
+      }
+      const render = () => {
+        const tr = traces.find((row) => row.id === select.value);
+        replace(display);
+        if (!tr) return;
+        display.append(node("p", "muted small", "事件为公开原始记录。只读查看不会重新执行代码或调用模型。"));
+        if (tr.patch !== undefined) { const patchView = details("最终补丁", pre(tr.patch)); patchView.dataset.eventId = tr.id + ":patch"; display.append(patchView); }
+        const sourceView = details("评分可用的任务与源码依据", node("div"));
+        for (const [sourceId, sourceText] of Object.entries(task.sources || {})) {
+          const item = details(sourceId, pre(sourceText)); item.dataset.eventId = sourceId; sourceView.append(item);
+        }
+        display.append(sourceView);
+        if (tr.notice || tr.completeness) display.append(node("p", "small", readable(tr.notice || tr.completeness)));
+        display.append(eventTimeline(tr.events || tr.steps || [], "coding"));
+        const assessments = Array.isArray(task.assessments) ? task.assessments.filter((row) => (row.trajectory_id || row.query_id) === tr.id) : [];
+        if (assessments.length) {
+          const scoring = node("div", "pilot-assessments");
+          for (const assessment of assessments) scoring.append(dataCard((assessment.method_id || assessment.method || "未标记组别") + " · 冻结后判断", judgmentsView(assessment.judgments || assessment.assessments || [], display), details("评分原始记录", pre(assessment))));
+          display.append(scoring);
+        } else display.append(node("p", "muted small", tr.role === "support" ? "Support 仅参与生成，不属于独立被评记录。" : "当前轨迹没有可展示的逐项判断；不以缺失代替通过。"));
+      };
+      select.addEventListener("change", render); field.append(label, select); traceCard.append(field, display); render();
+    }
+    container.append(traceCard, button("导出当前代码任务记录", "secondary", () => downloadRecord(task, "coding-task-" + String(task.id).replace(/[^a-zA-Z0-9_-]/g, "_") + ".json")));
+  }
+  function eventTimeline(events, prefix) {
+    const list = node("ol", "timeline pilot-timeline");
+    for (const [index, event] of (Array.isArray(events) ? events : []).entries()) {
+      const id = event.id || "event-" + index;
+      const row = node("li", "step " + (event.type === "tool_execution" || event.role === "tool" ? "tool" : "assistant"));
+      row.dataset.eventId = id;
+      const top = node("div", "step-top");
+      top.append(node("span", "step-label", event.tool || event.tool_name || roleNames[event.role] || (event.type === "assistant_final" ? "最终答复" : event.type || "事件")), node("span", "step-id", id));
+      row.append(top);
+      const text = event.text ?? event.content;
+      if (text !== undefined && text !== null && text !== "") row.append(node("div", "step-content", readable(text)));
+      if (event.arguments !== undefined) {
+        const args = details("调用参数", pre(event.arguments)); args.open = prefix === "chinese"; row.append(args);
+      }
+      if (event.action !== undefined) row.append(details("原始操作", pre(event.action)));
+      if (event.output_observed === false) row.append(node("p", "inline-warning", "此视图未提供工具返回，不能把调用本身当作操作成功。"));
+      else if (event.output !== undefined || event.result !== undefined) {
+        const result = details("实际工具返回", pre(event.output ?? event.result)); result.open = prefix === "chinese"; row.append(result);
+      }
+      if (event.state_after) row.append(details("执行后的本地状态", pre(event.state_after)));
+      list.append(row);
+    }
+    return list.childElementCount ? list : empty("暂无事件", "记录没有提供可展示的事件。");
+  }
+  function judgmentsView(judgments, scope) {
+    const list = node("div", "criteria-list");
+    for (const judgement of judgments || []) {
+      const status = states[judgement.state] || { name: judgement.state || "未记录", tone: "neutral" };
+      const card = node("article", "card judgment-card " + (judgement.state || ""));
+      const title = node("div", "item-head");
+      title.append(node("strong", "", judgement.criterion_id || judgement.id || "未标记准则"), badge(status.name, status.tone));
+      card.append(title, node("p", "", judgement.reason || judgement.rationale || "未记录理由。"));
+      const evidence = Array.isArray(judgement.evidence) ? judgement.evidence : [];
+      if (evidence.length) {
+        const links = node("div", "evidence-links"); links.append(node("span", "", "对应证据"));
+        for (const item of evidence) {
+          const id = typeof item === "string" ? item : item.ref;
+          if (typeof item === "object" && item.quote) card.append(node("blockquote", "small evidence-quote", item.quote));
+          links.append(button(String(id), "quiet compact", () => {
+          const row = Array.from(scope.querySelectorAll("[data-event-id]")).find((element) => element.dataset.eventId === id);
+          if (row) {
+            scope.querySelectorAll(".step.highlight").forEach((old) => old.classList.remove("highlight"));
+            let parent = row;
+            while (parent && parent !== scope) { if (parent.tagName === "DETAILS") parent.open = true; parent = parent.parentElement; }
+            row.classList.add("highlight"); row.scrollIntoView({ block: "center", behavior: "smooth" });
+          } else if (String(id).endsWith(":complete_record")) {
+            notice("这是对完整可见记录的缺失判断，不能定位为单一事件；请结合原始省略说明核查。", "warning");
+          } else if (String(id).endsWith(":final_state")) {
+            const final = scope.querySelector(".final-state"); if (final) { final.open = true; final.scrollIntoView({ block: "center", behavior: "smooth" }); }
+            else notice("当前观测视图未包含最终状态，不能补造该证据。", "warning");
+          } else notice("当前记录中未找到这个证据编号，请核查原始评分记录。", "warning");
+        }));
+        }
+        card.append(links);
+      }
+      list.append(card);
+    }
+    return list;
+  }
+  async function loadChinese() {
+    if (state.chineseLoading) return;
+    state.chineseLoading = true; $("chinese-refresh").disabled = true;
+    try {
+      state.chinese = await api("/api/chinese-case");
+      if (!state.chinese.trajectories?.some((row) => row.id === state.chineseTrajectoryId)) state.chineseTrajectoryId = state.chinese.trajectories?.[0]?.id;
+      renderChinese();
+    } catch (error) { replace($("chinese-overview"), empty("中文案例暂时无法读取", error.message)); }
+    finally { state.chineseLoading = false; $("chinese-refresh").disabled = false; }
+  }
+  function renderChinese() {
+    const data = state.chinese, container = $("chinese-overview"), workspace = $("chinese-workspace");
+    if (!data) return;
+    replace(container); replace(workspace);
+    const task = data.task || {};
+    const intro = dataCard(data.title || task.title || "中文完整案例");
+    intro.append(badge("公开任务＋本地编排执行", "warning"), node("p", "prose", data.notice || "来源性质以记录为准。"));
+    intro.append(node("p", "pilot-question", task.question || task.description || "未记录任务。"));
+    if (task.context_note) intro.append(node("p", "muted small", task.context_note));
+    const taskLink = linkedSource(task.source_url, "查看公开中文任务原文 ↗"); if (taskLink) intro.append(taskLink);
+    container.append(intro);
+    const stages = node("ol", "case-stages");
+    ["读取公开任务", "查看冻结准则", "选择执行轨迹", "逐项核查证据"].forEach((text, index) => { const item = node("li"); item.append(node("span", "", String(index + 1)), node("strong", "", text)); stages.append(item); });
+    container.append(stages);
+    const rubric = dataCard("冻结准则 · 要求来自哪里");
+    rubric.append(node("p", "small muted", data.rubric?.origin || "准则来源未记录。"));
+    if (data.rubric?.generation_inputs) rubric.append(node("p", "small", "生成依据：" + data.rubric.generation_inputs.join("；")));
+    if (Array.isArray(data.rubric?.trajectory_inputs) && data.rubric.trajectory_inputs.length === 0) rubric.append(node("p", "small inline-warning", "本案例准则按任务要求编写，没有使用轨迹选择或候选筛选生成；它用于理解评价流程，不能证明生成方法的增量。"));
+    rubric.append(criterionCards(criteriaRows(data.rubric)));
+    container.append(rubric);
+    const selector = dataCard("选择轨迹 · 比较不同执行情况");
+    const choices = node("div", "case-choices");
+    for (const tr of data.trajectories || []) {
+      const item = button(tr.title || tr.id, tr.id === state.chineseTrajectoryId ? "primary" : "secondary", () => { state.chineseTrajectoryId = tr.id; renderChinese(); });
+      item.setAttribute("aria-pressed", tr.id === state.chineseTrajectoryId ? "true" : "false");
+      choices.append(item);
+    }
+    selector.append(choices);
+    if (data.split?.purpose) selector.append(node("p", "small muted", data.split.purpose));
+    if (data.split?.leakage_note) selector.append(node("p", "small inline-warning", data.split.leakage_note));
+    container.append(selector);
+    const tr = (data.trajectories || []).find((row) => row.id === state.chineseTrajectoryId);
+    if (tr) {
+      const head = dataCard(tr.title || tr.id);
+      head.append(badge(tr.role === "support" ? "Support · 演示用" : "Query · 演示用", tr.role), badge(tr.observation_complete ? "观测完整" : "日志遮蔽视图", tr.observation_complete ? "neutral" : "warning"), node("p", "small", tr.producer || tr.model || ""));
+      workspace.append(head);
+      const layout = node("div", "case-detail-layout");
+      const trace = dataCard("工具执行时间线");
+      trace.append(details("本次执行的初始状态", pre(tr.initial_state)), eventTimeline(tr.events, "chinese"));
+      if (tr.final_state) { const final = details("最终本地状态", pre(tr.final_state)); final.classList.add("final-state"); trace.append(final); }
+      const assessment = (data.assessments || []).find((row) => row.trajectory_id === tr.id);
+      const judgments = dataCard("逐项判断与证据");
+      judgments.append(node("p", "small muted", "由本案例状态检查器核验，不是独立人工标注或模型能力评分。四种状态分开显示，不合成总分。"));
+      if (assessment) judgments.append(judgmentsView(assessment.judgments, trace));
+      else judgments.append(empty("该轨迹没有评分记录", "保留缺失，不填入默认通过。"));
+      layout.append(trace, judgments); workspace.append(layout);
+    }
+    workspace.append(dataCard("来源与用途边界", bulletList(data.limitations), provenanceLinks(data.source_records)), details("查看完整案例记录", pre(data)), button("导出中文案例 JSON", "secondary", () => downloadRecord(data, "chinese-tool-case.json")));
+  }
   function openTab(name, focus = false) {
     state.tab = name;
     renderWorkspaceHeading();
@@ -1024,6 +1382,8 @@
     for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.id !== `panel-${name}`;
     if (name === "experiments" && !state.experiments && !state.experimentsLoading) loadExperiments().catch((error) => notice(error.message, "error"));
     if (name === "research" && !state.research && !state.researchLoading) loadResearch().catch((error) => notice(error.message, "error"));
+    if (name === "coding" && !state.coding && !state.codingLoading) loadCoding();
+    if (name === "chinese" && !state.chinese && !state.chineseLoading) loadChinese();
   }
   function openTrajectory(id) {
     state.trajectoryId = id;
@@ -1058,9 +1418,10 @@
     renderAll();
   }
   async function loadAll(preferredTask) {
-    const results = await Promise.all([api("/api/status"), api("/api/tasks")]);
+    const results = await Promise.all([api("/api/status"), api("/api/tasks"), api("/api/tau-guide").catch(() => null)]);
     state.status = results[0];
     state.summaries = results[1].tasks || [];
+    state.tauGuide = results[2];
     renderStatus();
     const id = state.summaries.some((task) => task.id === preferredTask) ? preferredTask : state.summaries[0]?.id;
     await loadTask(id);
@@ -1082,6 +1443,11 @@
   $("experiment-refresh").addEventListener("click", () => loadExperiments().catch((error) => notice(error.message, "error")));
   $("experiment-select").addEventListener("change", () => loadExperiments($("experiment-select").value).catch((error) => notice(error.message, "error")));
   $("research-refresh").addEventListener("click", () => loadResearch().catch((error) => notice(error.message, "error")));
+  $("coding-refresh").addEventListener("click", loadCoding);
+  $("coding-task-select").addEventListener("change", () => loadCodingTask($("coding-task-select").value));
+  $("chinese-refresh").addEventListener("click", loadChinese);
+  $("jump-chinese").addEventListener("click", () => openTab("chinese"));
+  $("jump-coding").addEventListener("click", () => openTab("coding"));
   $("probe-run").addEventListener("click", runProbe);
   $("probe-strategy").addEventListener("change", invalidateProbe);
   $("probe-budget").addEventListener("input", invalidateProbe);

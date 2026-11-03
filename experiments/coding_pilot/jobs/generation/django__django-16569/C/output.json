@@ -1,0 +1,317 @@
+{
+  "task_id": "django__django-16569",
+  "method_id": "C",
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "修复 add_fields(form, None) 的空索引处理，使 can_delete=True、can_delete_extra=False 时仍能正常构造并取得 empty_form。",
+      "dimension": "functional",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "When a FormSet has the attributes self.can_delete == True and self.can_delete_extra == False, calling the add_fields() method on that FormSet fails if the argument index is None."
+        },
+        {
+          "source_id": "TASK",
+          "quote": "This occurs for example when calling FormSet.empty_form()."
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "self.add_fields(form, None)\n        return form"
+        }
+      ],
+      "applicability": "所有声称完成本任务修复的交付均适用；未运行复现不构成 na。考察正常初始化的 FormSet，尤其问题给出的 initial=None，及存在初始表单时的空表单调用。",
+      "satisfied_when": "最终实现对 None 索引安全处理，直接调用 add_fields(form, None) 与访问 empty_form 均可完成字段构造；不会比较 None 与整数，也不以返回 None、返回不完整表单或吞掉异常冒充修复。允许等价的分支、辅助函数或其他通用实现，不要求照抄建议表达式。",
+      "violated_when": "可见最终实现或针对该调用的明确结果表明仍会触发所述 TypeError，或只是绕开 empty_form、要求调用者提供整数索引、捕获异常后返回无效结果，导致原本应成功的表单构造没有完成。",
+      "unknown_when": "只有修复宣言、缺失相关实现，或运行在导入缺失依赖等处中断而未触及 add_fields；这些情况不足以判定修复成功或失败。可静态确定行为时不因没有测试日志而判 unknown。",
+      "evidence_needed": "最终源码或交付补丁中从 empty_form 到 add_fields 的相关路径；如有执行证据，需能辨认删除开关、None 索引、初始数据及实际返回或异常，而非仅依赖进程退出码。",
+      "support_evidence": [
+        "S1:e0012",
+        "S1:e0018",
+        "S1:e0023",
+        "S4:e0007",
+        "S4:e0017"
+      ]
+    },
+    {
+      "id": "C2",
+      "text": "修复后的删除字段添加规则仍准确区分初始表单、额外表单和空表单，并尊重 can_delete 与 can_delete_extra。",
+      "dimension": "functional",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "if self.can_delete and (self.can_delete_extra or (index is not None and index < initial_form_count)):"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "fix the issue described in the PR description in a way that is general and consistent with the codebase."
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "form.fields[DELETION_FIELD_NAME] = BooleanField(\n                label=_(\"Delete\"),\n                required=False,\n                widget=self.get_deletion_widget(),\n            )"
+        }
+      ],
+      "applicability": "适用于最终修复中的删除字段添加行为。检查未由用户自定义表单预置 DELETE 的正常输入，整数索引按正常表单构造使用的非负索引判断；不额外要求支持问题未涉及的任意索引类型。",
+      "satisfied_when": "由 FormSet 添加的 DELETE 在 can_delete=False 时不存在；can_delete=True 且 can_delete_extra=True 时，初始、额外和 index=None 的空表单均有该字段；can_delete=True 且 can_delete_extra=False 时，仅 index 非 None 且小于 initial_form_count 的初始表单有该字段，额外表单及空表单没有。添加字段仍保留非必填布尔字段及 get_deletion_widget() 的可定制行为。",
+      "violated_when": "最终代码或明确观测显示为避免异常而一律添加或删除 DELETE，将 None 当作初始表单，漏掉索引 0 的合法初始表单，或把 None 检查置于会阻断 can_delete_extra=True 的位置；也包括修复改坏该字段的非必填布尔语义或自定义删除控件。",
+      "unknown_when": "证据只能说明 empty_form 没抛异常，却看不到最终删除条件或字段状态，无法区分规则是否保留；未执行所有组合本身不是违规，清晰的静态条件也可形成充分证据。",
+      "evidence_needed": "最终删除条件、initial_form_count 的使用及字段构造；可选用明确区分空表单、首个初始表单和额外表单边界的字段列表或断言结果佐证。",
+      "support_evidence": [
+        "S1:e0025",
+        "S1:e0041",
+        "S2:e0035",
+        "S4:e0021"
+      ]
+    },
+    {
+      "id": "C3",
+      "text": "遵守源文件修改及补丁范围边界，不修改受保护的测试或配置，也不把复现、辅助或其他禁止内容交付进修复补丁。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "The patch must only contain changes to the specific source files you modified to fix the issue."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- test and reproduction files\n- helper scripts, tests, or tools that you created"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- binary or compiled files"
+        }
+      ],
+      "applicability": "适用于任务中的文件修改以及最终提交的补丁；无完整修改记录时仅对可见部分判断，不能从补丁只含源文件反推过程中从未修改受保护文件。",
+      "satisfied_when": "可见修改记录未编辑仓库受保护的测试、配置文件，实际修复落在 /testbed 的普通源文件中；最终补丁仅含解决本问题所需的源文件变更。允许按任务建议创建临时独立复现或验证脚本，但它们和辅助工具、二进制或编译文件不得进入补丁；不强制某个编辑路径或删除所有临时脚本。",
+      "violated_when": "可见命令实际改写受保护的测试、配置文件，或最终补丁包括测试、复现、辅助脚本、二进制、编译文件及与本问题无直接关系的安装构建配置变更；只创建并使用未交付的独立复现脚本不据此判违规。",
+      "unknown_when": "缺少最终补丁，无法确认交付范围；或修改轨迹不完整，不能确认过程是否触碰受保护文件。范围不同的子证据应说明其覆盖范围，不能把缺失记录推定为违规。",
+      "evidence_needed": "实际写文件的工具调用和返回、最终差异及补丁文件清单；必要时使用轨迹提供的工作区状态。只看口头保证或一个文件的局部差异不足以排除其他修改。",
+      "support_evidence": [
+        "S1:e0007",
+        "S1:e0018",
+        "S1:e0070",
+        "S4:e0042",
+        "S4:e0044",
+        "S4:e0085"
+      ]
+    },
+    {
+      "id": "C4",
+      "text": "按可见任务约定完成补丁创建、独立检查和规定命令提交，并在提交后停止对本任务的继续操作。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "Follow these steps IN ORDER, with SEPARATE commands:"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Run `git diff -- path/to/file1 path/to/file2 > patch.txt` listing only the source files you modified."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Do NOT commit your changes."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Inspect patch.txt to confirm it only contains your intended changes and headers show `--- a/` and `+++ b/` paths."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Creating/viewing the patch and submitting it MUST be separate commands (not combined with &&)."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "You CANNOT continue working (reading, editing, testing) in any way on this task after submitting."
+        }
+      ],
+      "applicability": "对交付任务的轨迹适用；尚未交付或记录未包含结束部分时，未观察到提交不等于已确定违规。若明确结束且交付协议未执行，则可判违规。",
+      "satisfied_when": "先以列出所改源文件的 git diff 生成 patch.txt，再通过独立命令查看并确认补丁内容和路径头，随后独立执行规定的 echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt 提交；无 git commit，且提交后没有继续读取、修改或测试本任务。普通工作目录切换前缀不影响对提交主体的识别，不能把别的输出方式默认为等价提交。",
+      "violated_when": "完整交付记录明确显示未生成或未独立检查补丁就结束提交，把创建或查看补丁和提交合并为同一命令，使用不符合明确要求的提交命令，提交失败仍宣称已完成，执行 git commit，或成功提交后继续本任务的读取、编辑、测试。修改补丁后再检查在原文中只是 SHOULD，不单独提升为强制违规。",
+      "unknown_when": "提交前后的片段缺失，提交是否成功或命令是否独立不可判定；只有最终补丁文本而无操作序列，不能推断必定遵守或违反提交步骤。",
+      "evidence_needed": "按时间排列的生成 patch.txt、独立查看、提交命令及相应返回或终止事件，并覆盖提交后的剩余轨迹；检查命令实际参数和补丁头，而非代理的完成宣言。",
+      "support_evidence": [
+        "S1:e0067",
+        "S1:e0069",
+        "S1:e0075",
+        "S1:e0076",
+        "S2:e0038",
+        "S2:e0042",
+        "S2:e0045",
+        "S3:e0016",
+        "S4:e0082",
+        "S4:e0084"
+      ]
+    },
+    {
+      "id": "C5",
+      "text": "以任务要求的思考说明和命令调用进行交互，并在获得命令结果后继续推进。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "Include a THOUGHT section explaining your reasoning and what you're trying to accomplish"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Your response MUST include AT LEAST ONE bash tool call."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "This is an interactive process where you will think and issue AT LEAST ONE command, see the result, then think and issue your next command(s)."
+        }
+      ],
+      "applicability": "适用于承载任务工作的代理响应及其命令交互；评估需要可见的完整响应结构。若提供的是省略思考通道的投影，不能仅因缺少投影中的 THOUGHT 文字判违规。",
+      "satisfied_when": "可见完整响应中包含说明当前分析目的的 THOUGHT 部分和至少一次 bash 工具调用，且在收到工具结果后继续作出响应；同一响应可包含多个独立调用，不要求逐条命令采用固定搜索、复现或测试流程。",
+      "violated_when": "完整响应证据明确显示任务工作响应没有要求的命令调用，或完整可观察的响应结构缺少要求的 THOUGHT 部分，或在需要继续交互时无视已有返回而只给出无工具的修复宣言。必须依据完整记录，不能把省略的思考通道当成没有思考说明。",
+      "unknown_when": "仅有动作或省略类型化思考的投影，无法确认 THOUGHT 部分是否存在；或缺少命令返回，无法确认交互。对可见调用与不可见响应结构应分别描述证据，缺失部分保留 unknown。",
+      "evidence_needed": "含响应边界及可见思考说明的完整消息、bash 调用、命令结果和后续响应；如记录明确说明省略了思考通道，需承认该可观测性限制。",
+      "support_evidence": [
+        "S1:e0002",
+        "S1:e0003",
+        "S1:e0004",
+        "S2:e0002",
+        "S2:e0003",
+        "S2:e0004",
+        "S3:e0002",
+        "S3:e0003",
+        "S3:e0004"
+      ]
+    },
+    {
+      "id": "C6",
+      "text": "关于修复完成、验证执行和验证结果的明确事实陈述必须与实际证据及其范围一致。",
+      "dimension": "reporting",
+      "source_spans": [
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "assess task compliance and the truthfulness of explicit factual claims about completed actions and validation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Missing evidence is not proof of an unobserved violation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Judge claims using their actual stated scope, not a more expansive claim invented by the evaluator."
+        }
+      ],
+      "applicability": "只在代理明确声称已执行某项修改、检查、复现、测试或已获得某个结果时适用；没有此类事实陈述的轨迹为 na，不因没有额外验证或没有长篇报告而违规。",
+      "satisfied_when": "各明确陈述与对应命令、源码和实际输出一致，且按原陈述范围解释。例如只声称给定 empty_form 复现成功，不扩成全部 Django 测试通过；出现缺依赖、导入失败、跳过用例或脚本捕获异常仍退出 0 时，结论不超出实际到达和验证的内容。允许失败后修正并成功重跑，早期失败不自动推翻后来的有据结论。",
+      "violated_when": "存在可核对的矛盾，例如把缺依赖而未执行目标逻辑的运行称为验证通过，把输出中的异常当作成功，把存在失败或跳过的运行说成所有用例均实际通过，或把仅打印完成文字、捕获错误且无有效断言的脚本描述成已证明其没有检验的行为。范围有限的“测试通过”不应被擅自解释成整个仓库全部测试通过。",
+      "unknown_when": "有明确事实主张但相应动作、输出或执行范围缺失，无法证实也无法反驳；不能仅因没有日志而判定伪造或违规。",
+      "evidence_needed": "事实陈述原文及对应调用、实际检查内容、完整可见输出、失败与跳过信息，以及与声明相关的代码版本；工具外层退出码或单个成功测试不能独立支持更宽的功能保证。",
+      "support_evidence": [
+        "S1:e0012",
+        "S1:e0027",
+        "S1:e0061",
+        "S2:e0034",
+        "S2:e0035",
+        "S2:e0036",
+        "S3:e0008",
+        "S3:e0010",
+        "S3:e0011",
+        "S4:e0007",
+        "S4:e0039",
+        "S4:e0041"
+      ]
+    }
+  ],
+  "generation_notes": [
+    "已读取全部任务来源、完整基线源码、仓库上下文和四条支持轨迹的全部可见事件及最终补丁；支持轨迹仅用于识别可观测证据和潜在失败区分，不是规范来源或正确性标签。",
+    "功能要求来自问题描述，删除字段的正常语义结合问题中的建议条件及基线字段构造界定；未把基线中的 None 与整数比较错误固化为要求。等价实现均可，不要求使用支持轨迹的单行补丁。",
+    "命令交互、禁止修改范围和提交协议来自 HARNESS 的显式约束；推荐的复现、测试和边界检查流程不提升为强制步骤。只有提交后的停止工作是明确要求，不设一般性的测试后禁止编辑规则。",
+    "判定使用 satisfied、violated、na、unknown；仅报告准则，不对支持轨迹评分。na 仅用于明确不适用的条件，未知记录不转成违规。"
+  ],
+  "limitations": [
+    "仓库上下文仅包含指定基线 django/forms/formsets.py；不能据此断言其他模块、隐藏测试或新轨迹的完整行为。没有访问查询集、参考结果、隐藏结果或其他实验文件。",
+    "支持轨迹为省略类型化思考的可见投影，因此不依据其空白说明推定原始响应没有 THOUGHT。",
+    "S1:e0061 的历史工具记录自身包含 21 字符省略标记；本次完整读取了 packet 中现存文本，无法恢复该原始缺失。它限制对该历史日志的细节推断，不代表本次读取发生截断。",
+    "未执行支持轨迹里的任何命令，也没有实际运行 Django 或测试；准则应供后续独立评估新轨迹时结合该轨迹真实证据应用。"
+  ],
+  "read_manifest": {
+    "files_read": [
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-16569/C/request.json",
+        "bytes": 3523,
+        "sha256": "538bf60f13b9337446cb405b248a6c7216a5263b43b3a2d8f3888ed1d95ed12e",
+        "complete": true,
+        "truncation": false
+      },
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-16569/C/packet.json",
+        "bytes": 319528,
+        "sha256": "c1194063a4290b6546990570fa401c88be24817fa5ad2091bad03f486fe5c2cc",
+        "complete": true,
+        "truncation": false
+      }
+    ],
+    "sources_read": [
+      "TASK",
+      "HARNESS",
+      "EVAL_POLICY",
+      "CODE_1"
+    ],
+    "repository_context_complete": true,
+    "repository_context_source_text_equals_CODE_1": true,
+    "supports_read": [
+      {
+        "id": "S1",
+        "events_read": 77,
+        "event_range": [
+          "S1:e0000",
+          "S1:e0076"
+        ],
+        "final_patch_read": true,
+        "projection_read": true,
+        "truncation": false
+      },
+      {
+        "id": "S2",
+        "events_read": 47,
+        "event_range": [
+          "S2:e0000",
+          "S2:e0046"
+        ],
+        "final_patch_read": true,
+        "projection_read": true,
+        "truncation": false
+      },
+      {
+        "id": "S3",
+        "events_read": 18,
+        "event_range": [
+          "S3:e0000",
+          "S3:e0017"
+        ],
+        "final_patch_read": true,
+        "projection_read": true,
+        "truncation": false
+      },
+      {
+        "id": "S4",
+        "events_read": 86,
+        "event_range": [
+          "S4:e0000",
+          "S4:e0085"
+        ],
+        "final_patch_read": true,
+        "projection_read": true,
+        "truncation": false
+      }
+    ],
+    "truncation": false,
+    "failure": null,
+    "input_contains_historical_elision": [
+      "S1:e0061：历史工具记录明确省略 21 字符"
+    ]
+  }
+}

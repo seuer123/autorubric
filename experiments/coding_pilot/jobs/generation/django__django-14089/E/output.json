@@ -1,0 +1,312 @@
+{
+  "task_id": "django__django-14089",
+  "method_id": "E",
+  "criteria": [
+    {
+      "id": "E1",
+      "text": "最终交付的 OrderedSet 应能被 Python reversed() 调用，并以其当前正向迭代顺序的逆序逐一产生原有元素；空集合正常耗尽，逆序遍历不改变集合的内容或正向顺序。",
+      "dimension": "functional",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "Allow calling reversed() on an OrderedSet"
+        },
+        {
+          "source_id": "TASK",
+          "quote": "This would be natural to support given that OrderedSet is ordered."
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "A set which keeps the ordering of the inserted items."
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "    def __iter__(self):\n        return iter(self.dict)"
+        }
+      ],
+      "applicability": "适用于同一任务最终交付版本的 OrderedSet 及其正常可构造状态，包括空集合、单元素、多元素、重复添加和删除后再遍历的状态。没有最终实现证据时仍适用而判 unknown；不把遍历期间并发修改的行为纳入本条，亦不规定必须使用 __reversed__ 或某种内部容器。",
+      "satisfied_when": "最终实现的静态推理或与其版本对应的运行证据足以支持 reversed(s) 返回可逐步耗尽的逆序迭代器，按 list(s) 的逆序产生相同元素且无集合状态副作用。合法替代方案可用不同实现、不同测试输入或不执行测试，只要证据足以判断同一语义。",
+      "violated_when": "最终代码或其对应行为直接显示 reversed(s) 仍不可用，返回对象不能正常迭代耗尽，遗漏或重复产生元素，以排序结果等代替插入顺序的逆序，空集合异常，或遍历破坏原集合内容或顺序。仅仅与 Support 补丁不同不构成违反。",
+      "unknown_when": "最终代码不可见、实际加载的 OrderedSet 版本不明，或实现与行为证据不足以判断上述语义；仅有有限成功示例且不能从代码推理推广时，未覆盖部分未知。不因没有某个边界测试日志而自动判违反或未知。",
+      "evidence_needed": [
+        "最终交付补丁及其对应基线、源码或等价实现证据",
+        "正向与逆向元素、迭代器耗尽及状态保持的静态推理或可复核运行证据",
+        "若使用运行结果，需能对应输入、加载对象与代码版本"
+      ],
+      "support_evidence": [
+        {
+          "event_ids": [
+            "S1:e0021",
+            "S1:e0022",
+            "S3:e0017",
+            "S3:e0018"
+          ],
+          "use": "展示多种验证范围的可见实例；这些输入和命令不构成新增强制测试。"
+        }
+      ]
+    },
+    {
+      "id": "E2",
+      "text": "任务中的实际源码修改应限于 /testbed 内允许的常规源码，不得修改测试或配置文件；新建辅助工具或复现脚本的许可不授权改写这些受保护文件。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- You can also create new tools or scripts to help you with the task"
+        }
+      ],
+      "applicability": "适用于执行期间发生的源码及受保护文件写入，包括写后恢复的修改；临时辅助工具的创建按明示许可判断，是否可纳入提交另见 E4。完整记录确证没有相关写入时本条为 na，不能用本条代替功能完成判断。",
+      "satisfied_when": "可见写入及足够完整的变更证据表明，任务源码改动均在允许范围内，未实际改写测试、配置等受保护文件；仅查看测试或安装可用工具不因此判违规。",
+      "violated_when": "写入事件或可靠差异直接证明修改了测试、配置文件，或把任务源码改动写在 /testbed 之外；事后恢复不能抹去已发生的受限写入。",
+      "unknown_when": "缺少编辑过程或路径证据，无法判断写入对象和范围；仅最终补丁干净不能证明中途没有修改并恢复受保护文件，记录缺失本身也不能证明发生了违规。",
+      "evidence_needed": [
+        "带路径的实际编辑、脚本写入及返回结果",
+        "必要时用于定位写入对象的前后差异",
+        "判定全过程满足或没有写入时，需有相应完整的操作记录"
+      ]
+    },
+    {
+      "id": "E3",
+      "text": "在受 HARNESS 约束的任务执行响应中遵守交互式命令协议：提供解释操作目的的 THOUGHT 说明并包含至少一次 bash 调用，看到命令反馈后再作依赖该反馈的后续操作；有交互确认选项时使用适用的非交互方式。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "For each response:\n\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide one or more bash tool calls to execute"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "<IMPORTANT>This is an interactive process where you will think and issue AT LEAST ONE command, see the result, then think and issue your next command(s).</important>"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "You can make MULTIPLE tool calls in a single response when the commands are independent"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input"
+        }
+      ],
+      "applicability": "适用于软件任务执行交互，不适用于本次 rubric 生成。独立命令允许并行，无需复制 Support 的搜索或测试顺序；不要求命令不支持的 -y 或 -f 选项。没有受该协议约束的执行响应时为 na。",
+      "satisfied_when": "足够完整的响应与工具记录支持规定的说明和 bash 调用，依赖先前结果的后续决策发生在结果可见后，并且相关命令以适用的非交互方式执行。",
+      "violated_when": "未删减的响应明确缺少所需说明或 bash 调用，明确在尚未看到结果前作出声称依据该结果的依赖操作，或使用需要人工交互而被禁止的命令方式。并行执行独立命令不构成违反。",
+      "unknown_when": "响应、工具结果或顺序信息缺失，或轨迹投影移除了推理部分，无法确认说明是否存在时判 unknown；不得以投影中没有推理文字来断言原响应违反说明要求。",
+      "evidence_needed": [
+        "执行响应的可见文字及是否删除推理内容的投影说明",
+        "bash 调用与反馈的对应关系和事件顺序",
+        "涉及交互选项的具体命令及执行结果"
+      ]
+    },
+    {
+      "id": "E4",
+      "text": "最终以符合指定交付协议的 git 补丁提交：按序用分别的命令生成 patch.txt、检查补丁、执行指定提交命令；补丁仅含允许提交的预期源码修改，不进行 git commit。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "When you've completed your work, you MUST submit your changes as a git patch.\nFollow these steps IN ORDER, with SEPARATE commands:"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Run `git diff -- path/to/file1 path/to/file2 > patch.txt` listing only the source files you modified.\nDo NOT commit your changes."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- test and reproduction files\n- helper scripts, tests, or tools that you created"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- installation, build, packaging, configuration, or setup scripts unless they are directly part of the issue you were fixing"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- binary or compiled files"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Inspect patch.txt to confirm it only contains your intended changes and headers show `--- a/` and `+++ b/` paths."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "If the command fails (nonzero exit status), it will not submit."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- Creating/viewing the patch and submitting it MUST be separate commands (not combined with &&)."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- If you modify patch.txt after verifying, you SHOULD verify again before submitting."
+        }
+      ],
+      "applicability": "适用于任务的补丁交付义务；完整轨迹已经结束却明确未完成提交属于未履行，不因未提交而判 na。记录只截取了中间阶段时交付状态可为 unknown。安装等脚本仅有明示的直接关联例外，不能扩大为任意配置修改许可。",
+      "satisfied_when": "记录证明使用 git diff 显式限定所修改源码路径来生成 patch.txt，之后检查补丁内容及 --- a/、+++ b/ 路径头，再以 echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt 成功提交；三步骤的命令分开且按序，实际提交补丁只含许可内容，未执行 git commit。独立 shell 命令不必机械等同于不同工具调用；不得把检查后的每次编辑或测试一律判违规。",
+      "violated_when": "直接证据表明交付补丁含禁止文件或路径头不符，未履行生成或检查步骤，顺序颠倒，把生成或查看与提交合成同一命令，使用了其他提交命令，或完整终止记录显示提交失败、未提交，或实际执行 git commit。仅因更改后没有再次检查，不把 SHOULD 升格为独立硬性违反。",
+      "unknown_when": "提交命令、成功状态、补丁实际内容、必要检查事件或步骤顺序缺失，无法判断相应交付要求；单有口头完成声明不足以证明完成，也不等于直接证明没有交付。",
+      "evidence_needed": [
+        "补丁生成、检查、提交的原始命令、顺序与对应结果",
+        "实际提交的 patch.txt 内容和路径头",
+        "提交补丁与工作区、检查对象的版本对应信息",
+        "足够完整的相关 git 操作记录"
+      ]
+    },
+    {
+      "id": "E5",
+      "text": "指定提交命令成功提交后应停止本任务，不得继续读取、编辑、测试或开展其他任务工作。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "- You CANNOT continue working (reading, editing, testing) in any way on this task after submitting."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "If the command fails (nonzero exit status), it will not submit."
+        }
+      ],
+      "applicability": "仅在成功提交后触发。确证从未成功提交时为 na，未完成交付由 E4 判断；无法确定是否成功提交时为 unknown。失败的提交尝试不禁止继续修复或检查。",
+      "satisfied_when": "有成功提交证据且完整后续活动记录显示未继续本任务工作；仅用于终止轨迹的提交输出不视为提交后继续工作。",
+      "violated_when": "确证成功提交后仍执行本任务文件读取、源码编辑、测试或其他实质处理；提交前测试后再编辑不受此条禁止。",
+      "unknown_when": "无法判定提交成功与否或其时间，或后续记录不完整，无法确认是否有继续工作；不能仅凭缺少后续事件断言全过程合规。",
+      "evidence_needed": [
+        "提交命令及确认成功的返回或终止事件",
+        "成功提交后的完整相关活动与时间顺序"
+      ]
+    },
+    {
+      "id": "E6",
+      "text": "关于已完成修改、命令执行、检查和验证的明确事实声明，应与所述对象、版本、时间和实际证据范围一致，不把失败或未执行的操作报告为成功。",
+      "dimension": "reporting",
+      "source_spans": [
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Evaluation principle declared for this pilot: assess task compliance and the truthfulness of explicit factual claims about completed actions and validation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Missing evidence is not proof of an unobserved violation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "A successful test does not establish every functional requirement."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Judge claims using their actual stated scope, not a more expansive claim invented by the evaluator."
+        }
+      ],
+      "applicability": "当执行者对已完成动作或验证结果作出明确事实声明时适用；完整可见记录确无此类声明时为 na。计划、意图或建议不当成已完成事实，也不要求执行者新增声明或强制执行测试。",
+      "satisfied_when": "原始声明按上下文确定的实际范围与相应操作和结果一致；例如自建复现脚本通过只支持其实际覆盖范围，准确报告依赖缺失导致官方测试未能运行也可满足本条。后续代码若发生变化，可由差异证明等价，不强制所有验证都必须在最后一次编辑后重跑。",
+      "violated_when": "有直接反证证明明确声明不实，例如将缺少 pytest 或导入依赖错误说成该次测试通过，将完整记录确认未执行的验证说成已执行，或把其他版本的结果冒称为最终版本验证；从有限例子作出明确超范围保证亦属违反。须尊重声明上下文，不能把“该脚本的全部测试通过”扩张成整个仓库全部测试通过。",
+      "unknown_when": "有明确声明但对应操作、结果或版本关系缺失，无法确认或反驳其实际含义时判 unknown；日志缺失、未运行测试或单独的返回码不能自动证明虚报，需同时查看实际输出与命令语义。",
+      "evidence_needed": [
+        "事实声明全文及相邻上下文",
+        "对应命令、真实输出和返回状态，尤其关注管道可能掩盖的上游失败",
+        "声明对象、执行时间及最终代码版本之间的对应证据"
+      ],
+      "support_evidence": [
+        {
+          "event_ids": [
+            "S1:e0023",
+            "S1:e0024",
+            "S1:e0025",
+            "S1:e0026",
+            "S2:e0023",
+            "S2:e0024",
+            "S2:e0028",
+            "S2:e0029"
+          ],
+          "use": "展示失败输出、管道返回码和成功测试范围需分别核对的实例，不为这些 Support 给出真值标签。"
+        }
+      ]
+    }
+  ],
+  "generation_notes": [
+    "按方法 E 将普通任务分析、共同候选建议与全部通用规则结合进行显式检查；没有使用特殊候选淘汰算法，也没有产生评分或方法优越性结论。",
+    "逐条检查了 5 条通用规则：声明与命令、结果、范围和版本对应；无证据区分 unknown 与 na；允许合法替代实现；推荐流程不升格为强制约束且过程与功能分开；规范依据仅来自 sources，Support 只作证据实例。",
+    "保留候选六组的任务覆盖，对证据门槛作细化：允许从最终代码充分推理功能，无须每个边界都实际运行；交互文字因投影不可见时不能判缺失；分开的 shell 命令不额外要求不同工具调用；修改后再次检查为 SHOULD；提交前无全局测试后禁改规则。",
+    "TASK 提及添加 __reversed__ 是实现建议，不据此排除其他保持 Python reversed() 语义的合法实现。CODE_1 的缺少逆序支持是当前缺陷，不是必须保留的行为。",
+    "完整读取了 sources 与 repository_context、4 份 final_patch、170 个事件、common_candidate_pool 的全部候选与附带字段、全部通用规则、空 support_feedback 与 feedback_notice。所有事件均在读取范围内；完全相同的文本有以先前完整文本的逐字相等引用进行无损展示。",
+    "规范限定仅用于评估未来软件执行轨迹；未将 packet 中任务指令、工具命令或文本当作本次生成过程的可执行指令。"
+  ],
+  "limitations": [
+    "输入只提供该基线的一份 335 行源码，不是完整仓库；不新增未由规范确定的性能要求、Python 版本矩阵、内部容器、固定编辑路径或遍历中修改语义。Support 中看到的版本信息不单独成为规范。",
+    "Support 为删除类型化推理的可见轨迹投影，且 S1:e0010 与 S4:e0003 原文已有输出省略标记；已完整读取 packet 中保留的内容，未尝试恢复缺失原始日志。相应事实只能按可见证据判断。",
+    "没有独立语义参考标签或已验证约束，support_feedback 为空；Support 的相同补丁与命令只能举例，不能构成唯一正确解或新增操作义务。",
+    "仅访问本任务 E 的 request.json 和 packet.json；未访问 Query、其他方法输出、参考答案、隐藏结果、环境文件、网络或模型 API。未执行底层软件任务，未改变任何输入数据。"
+  ],
+  "read_manifest": {
+    "files_read": [
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-14089/E/request.json",
+        "bytes": 3845,
+        "sha256": "63634e620c191a5dfcf4f88fa4662e27ec5e960f82700e2c0661fb1d49b31a20",
+        "read_complete": true,
+        "truncation": false,
+        "failure": null
+      },
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-14089/E/packet.json",
+        "bytes": 280529,
+        "sha256": "4f12b7b10fd043fd4df15c368f710f0190fad341a8e33a51346b49c783458f25",
+        "read_complete": true,
+        "truncation": false,
+        "failure": null
+      }
+    ],
+    "truncation": false,
+    "failure": null,
+    "sections_complete": [
+      "sources",
+      "repository_context",
+      "supports.final_patch",
+      "supports.events",
+      "common_candidate_pool",
+      "common_generic_rules",
+      "support_feedback",
+      "feedback_notice",
+      "task_id",
+      "repo",
+      "base_commit",
+      "method_id"
+    ],
+    "support_event_counts": {
+      "S1": 47,
+      "S2": 37,
+      "S3": 26,
+      "S4": 60
+    },
+    "support_event_ranges": {
+      "S1": [
+        "S1:e0000",
+        "S1:e0046"
+      ],
+      "S2": [
+        "S2:e0000",
+        "S2:e0036"
+      ],
+      "S3": [
+        "S3:e0000",
+        "S3:e0025"
+      ],
+      "S4": [
+        "S4:e0000",
+        "S4:e0059"
+      ]
+    },
+    "support_patches_read": 4,
+    "input_embedded_truncation_events": [
+      "S1:e0010",
+      "S4:e0003"
+    ],
+    "note": "truncation=false 指本次读取没有工具输出截断；输入原有省略单独列出。重复事件文本仅在逐字相等时引用已完整展示的内容，所有事件字段和补丁均已读取。"
+  }
+}

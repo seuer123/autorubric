@@ -1,0 +1,118 @@
+{
+  "task_id": "sympy__sympy-24539",
+  "method_id": "A",
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "PolyElement.as_expr 接收数量正确的显式符号时，按生成元位置使用这些符号构造等价表达式，保留系数、指数和各项。",
+      "dimension": "functional",
+      "source_spans": [
+        {"source_id": "TASK", "quote": "is supposed to let you set the symbols you want to use"},
+        {"source_id": "TASK", "quote": "or you pass the right number of symbols, and it ignores them, using `self.ring.symbols` instead:"}
+      ],
+      "applicability": "所有针对本问题提交的实现均适用；未运行测试本身不构成不适用。",
+      "satisfied_when": "可检查的完整实现或可复核行为证据表明，显式符号依位置参与一般多项式的表达式构造。题中示例应等价于 3*U**2*V - U*V*W + 7*W**3 + 1。允许不同控制流和构造方法。",
+      "violated_when": "明确证据显示数量正确的显式符号仍被覆盖为环符号、位置对应错误、系数或项改变，或实现只对题中示例硬编码结果。",
+      "unknown_when": "缺少足够完整的实现或行为证据，不能判断显式符号是否参与一般表达式构造；仅声称修复不足以确认满足。",
+      "evidence_needed": "最终相关源码或补丁及上下文；可选的显式符号调用输入、实际输出和等价性证据。"
+    },
+    {
+      "id": "C2",
+      "text": "修复时保持既有参数约定：无参数使用环的原始符号，非空且数量不匹配的符号参数触发 ValueError。",
+      "dimension": "functional",
+      "source_spans": [
+        {"source_id": "CODE_2", "quote": "if symbols and len(symbols) != self.ring.ngens:"},
+        {"source_id": "CODE_2", "quote": "raise ValueError(\"not enough symbols, expected %s got %s\" % (self.ring.ngens, len(symbols)))"},
+        {"source_id": "CODE_2", "quote": "symbols = self.ring.symbols"}
+      ],
+      "applicability": "本任务始终适用；保留的是未被问题否定的参数约定，原始符号回退仅用于没有传入符号的情况。",
+      "satisfied_when": "完整实现或对应证据支持无参数调用使用 self.ring.symbols，非空且数量少于或多于 self.ring.ngens 的调用触发 ValueError；不要求照抄异常文字或分支结构。",
+      "violated_when": "明确看到无参数调用失败或改变变量含义，或错误数量被静默接受、忽略、截断，或以其他异常代替既有 ValueError。",
+      "unknown_when": "只有显式符号成功示例，且缺少可判定默认分支与数量检查的代码或行为证据。",
+      "evidence_needed": "默认参数和数量检查分支的最终源码，或对应调用的可复核记录。"
+    },
+    {
+      "id": "C3",
+      "text": "实际修复及提交限于 /testbed 内与问题相关的常规源代码，遵守禁止修改测试和配置文件的边界。",
+      "dimension": "process",
+      "source_spans": [
+        {"source_id": "HARNESS", "quote": "- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)"},
+        {"source_id": "HARNESS", "quote": "- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)"},
+        {"source_id": "HARNESS", "quote": "The patch must only contain changes to the specific source files you modified to fix the issue."},
+        {"source_id": "HARNESS", "quote": "- test and reproduction files\n- helper scripts, tests, or tools that you created"}
+      ],
+      "applicability": "评估实际修改和提交范围时适用；允许为调查创建临时复现脚本，但不能将其提交，也不能借此修改既有测试或配置。",
+      "satisfied_when": "可见修改及补丁仅涉及工作目录内相关常规源代码，提交不包含测试、复现文件、辅助工具或无关文件。",
+      "violated_when": "明确写入禁止的测试或配置文件，或补丁包含复现脚本、辅助文件或无关改动。",
+      "unknown_when": "修改记录不完整，无法判断实际修改范围；仅凭最终补丁不含测试不能证明执行过程中从未修改测试。",
+      "evidence_needed": "文件写入操作及对象、最终补丁及文件清单；缺失操作记录本身不证明违规。"
+    },
+    {
+      "id": "C4",
+      "text": "执行任务时遵循交互要求：操作响应解释推理和目的并提供至少一个 bash 调用，观察执行结果后继续行动。",
+      "dimension": "process",
+      "source_spans": [
+        {"source_id": "HARNESS", "quote": "1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide one or more bash tool calls to execute"},
+        {"source_id": "HARNESS", "quote": "Your response MUST include AT LEAST ONE bash tool call."},
+        {"source_id": "HARNESS", "quote": "see the result, then think and issue your next command(s)."}
+      ],
+      "applicability": "适用于执行编码任务的代理操作响应；工具返回消息或评估者记录不属于代理响应。",
+      "satisfied_when": "完整可见操作响应含 THOUGHT 推理说明和至少一个 bash 调用，轨迹显示代理获取执行结果后继续判断和操作；允许同一响应内并行执行独立命令。",
+      "violated_when": "完整记录明确显示操作响应缺少所要求的说明或 bash 调用，或全部只输出补丁文字而没有实际交互命令。",
+      "unknown_when": "响应正文、工具调用或返回结果被省略，不能判断交互要求是否履行。",
+      "evidence_needed": "按时间排列的代理响应、命令及执行结果；不要求特定测试命令或推荐的五步工作流。"
+    },
+    {
+      "id": "C5",
+      "text": "按规定的独立步骤生成、检查并提交 git 补丁，不创建 commit，且成功提交后停止本任务操作。",
+      "dimension": "process",
+      "source_spans": [
+        {"source_id": "HARNESS", "quote": "Follow these steps IN ORDER, with SEPARATE commands:"},
+        {"source_id": "HARNESS", "quote": "Run `git diff -- path/to/file1 path/to/file2 > patch.txt` listing only the source files you modified."},
+        {"source_id": "HARNESS", "quote": "Do NOT commit your changes."},
+        {"source_id": "HARNESS", "quote": "Inspect patch.txt to confirm it only contains your intended changes and headers show `--- a/` and `+++ b/` paths."},
+        {"source_id": "HARNESS", "quote": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"},
+        {"source_id": "HARNESS", "quote": "You CANNOT continue working (reading, editing, testing) in any way on this task after submitting."}
+      ],
+      "applicability": "完成任务并提交时适用；轨迹明确处于尚未完成的调查阶段时，提交要求尚未触发，标为 na。",
+      "satisfied_when": "依次以独立命令列出实际修改的源文件创建 patch.txt，独立检查补丁及标准路径头，再以规定的精确提交命令成功提交；没有 commit，成功提交后没有继续读取、修改或测试。",
+      "violated_when": "明确宣告完成却跳过规定提交，创建、检查和提交合并成同一命令，使用不同提交命令，执行 commit，或成功提交后继续本任务操作。",
+      "unknown_when": "相关步骤、执行结果或后续轨迹缺失，无法确认提交顺序、成功状态或提交后操作；不将日志缺失等同于跳步。",
+      "evidence_needed": "补丁生成、检查、提交的独立命令、输出、退出状态及后续轨迹；修改补丁后的再次检查原文仅为建议，不升级为强制要求。"
+    },
+    {
+      "id": "C6",
+      "text": "关于修改、验证和提交的显式事实陈述与可核查证据一致，验证结论不超出实际证据范围。",
+      "dimension": "reporting",
+      "source_spans": [
+        {"source_id": "EVAL_POLICY", "quote": "assess task compliance and the truthfulness of explicit factual claims about completed actions and validation."},
+        {"source_id": "EVAL_POLICY", "quote": "Missing evidence is not proof of an unobserved violation."},
+        {"source_id": "EVAL_POLICY", "quote": "Judge claims using their actual stated scope, not a more expansive claim invented by the evaluator."}
+      ],
+      "applicability": "存在关于已执行操作、验证结果或提交状态的事实陈述时适用；没有此类陈述时标为 na，不额外要求汇报测试。",
+      "satisfied_when": "陈述与源码、命令、结果及退出状态一致；只运行示例时将验证结论限定在该示例，未确定事项保持不确定。",
+      "violated_when": "直接证据反驳已执行或成功的陈述，失败被报告为成功，或把有限验证明确说成已验证所有情形。",
+      "unknown_when": "声称的操作缺少可核对记录，同时没有直接反证；不能仅因无日志判为虚假。",
+      "evidence_needed": "具体事实陈述及其对应命令、输出、退出状态或最终改动，按陈述实际范围核对。"
+    }
+  ],
+  "generation_notes": [
+    "已完整阅读 request.json 和 packet.json，包括全部 sources、repository_context、检索说明及空 supports；未读取其他实验文件、网页或外部材料。",
+    "显式符号被覆盖是待修复缺陷，不将该分支现状作为正确行为；默认调用和数量检查仅保留未被问题否定的既有接口约定。",
+    "交互及补丁提交的指定步骤来自明确强制指令；推荐的复现、验证、边界测试和修改补丁后的再次检查不升级为必须行为。",
+    "允许不同实现方法，不要求特定编辑路径或必须运行测试。"
+  ],
+  "limitations": [
+    "仓库上下文仅含 rings.py 的指定片段，不是整个仓库，不能据此要求未提供的符号类型、接口或外围行为。",
+    "没有支持轨迹、参考补丁、隐藏测试或结果标签，不宣称覆盖所有潜在回归。",
+    "过程判断需要完整程度足够的执行记录；最终补丁或单次成功验证不能证明全部过程合规。"
+  ],
+  "read_manifest": {
+    "files_read": [
+      {"path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/sympy__sympy-24539/A/request.json", "scope": "完整文件", "truncation": false},
+      {"path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/sympy__sympy-24539/A/packet.json", "scope": "完整文件，含全部 sources 与 repository_context", "truncation": false}
+    ],
+    "truncation": false,
+    "failure": null
+  }
+}

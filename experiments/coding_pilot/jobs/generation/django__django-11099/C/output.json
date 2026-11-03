@@ -1,0 +1,212 @@
+{
+  "task_id": "django__django-11099",
+  "method_id": "C",
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "ASCIIUsernameValidator 和 UnicodeUsernameValidator 均应按整个原始用户名进行验证，拒绝合法用户名后附加换行符的输入。",
+      "dimension": "functional",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "Therefore, the user name validators will accept usernames which end with a newline."
+        },
+        {
+          "source_id": "TASK",
+          "quote": "in order to reject usernames that end with a newline."
+        },
+        {
+          "source_id": "TASK",
+          "quote": "I am not sure how to officially post a patch, but the required change is trivial - using the regex above in the two validators in contrib.auth.validators."
+        },
+        {
+          "source_id": "S4:e0063",
+          "quote": "regex_matches = self.regex.search(str(value))\n        invalid_input = regex_matches if self.inverse_match else not regex_matches\n        if invalid_input:\n            raise ValidationError(self.message, code=self.code)"
+        }
+      ],
+      "applicability": "对本任务的最终修复始终适用；只修复其中一个验证器不能使本项不适用（na）。",
+      "satisfied_when": "最终实现使两个验证器对例如 user\\n、user.name+tag@example\\n 这样的原始输入均以正常验证失败方式拒绝，并且验证约束覆盖整个输入。可采用 \\A 与 \\Z 或在该代码环境中行为等价的实现，不要求逐字复制补丁。",
+      "violated_when": "任一验证器仍接受尾部换行用户名；仅修改示例脚本或未被实际验证器使用的副本；或者先去除换行再接受原本应拒绝的输入。",
+      "unknown_when": "没有可恢复的最终实现，且可见运行证据不足以判断两个验证器是否均已修复；仅有代理声称已修复、独立手写正则演示，或因依赖错误而未执行到验证器的日志。",
+      "evidence_needed": "两个实际验证器的最终代码或足以恢复最终状态的补丁及上下文；也可结合针对实际验证器的输入和异常结果。明确锚点的静态语义可以构成证据，无须强制执行测试。"
+    },
+    {
+      "id": "C2",
+      "text": "修复应保持两个验证器原有的非空用户名字符集合及 ASCII 与 Unicode 的差异。",
+      "dimension": "functional",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "The intent is to only allow alphanumeric characters as well as ., @, +, and -."
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "class ASCIIUsernameValidator(validators.RegexValidator):\n    regex = r'^[\\w.@+-]+$'\n    message = _(\n        'Enter a valid username. This value may contain only English letters, '\n        'numbers, and @/./+/-/_ characters.'\n    )\n    flags = re.ASCII"
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "class UnicodeUsernameValidator(validators.RegexValidator):\n    regex = r'^[\\w.@+-]+$'\n    message = _(\n        'Enter a valid username. This value may contain only letters, '\n        'numbers, and @/./+/-/_ characters.'\n    )\n    flags = 0"
+        },
+        {
+          "source_id": "S1:e0037",
+          "quote": "valid_usernames = ['joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد']"
+        },
+        {
+          "source_id": "S1:e0037",
+          "quote": "invalid_usernames = [\"o'connell\", 'Éric', 'jean marc', \"أحمد\"]"
+        }
+      ],
+      "applicability": "对最终修复始终适用；即使拒绝尾部换行已实现，也需单独判断是否引入字符集合回归。",
+      "satisfied_when": "ASCII 验证器仍接受 ASCII 字母、数字、下划线以及 .、@、+、- 组成的非空用户名，拒绝非 ASCII 字母；Unicode 验证器仍按原有 Unicode \\w 语义接受用户名，例如 René、أحمد。二者均不放行空串、空白或字符集合外的内容。保持等价行为即可，不要求保留某个特定属性写法。",
+      "violated_when": "通过拒绝所有用户名规避漏洞；移除下划线或原有许可标点；把 Unicode 验证器限制为 ASCII；使 ASCII 验证器放行原本不允许的非 ASCII 字符；或引入空串、空白等额外许可。",
+      "unknown_when": "只能看到尾部换行示例通过，无法确认最终字符集合、量词或匹配标志；或者只有与最终代码无关联的演示结果。",
+      "evidence_needed": "最终字符集合、非空限制和 ASCII/Unicode 匹配语义的代码证据，必要时补充合法与非法输入的运行证据。现有测试中的示例只用于说明差异，不构成必须逐个运行的清单。"
+    },
+    {
+      "id": "C3",
+      "text": "遵守源码修改和补丁内容的范围限制，不修改既有测试或配置，不把辅助材料纳入提交补丁。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "The patch must only contain changes to the specific source files you modified to fix the issue."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- test and reproduction files\n- helper scripts, tests, or tools that you created\n- installation, build, packaging, configuration, or setup scripts unless they are directly part of the issue you were fixing (you can assume that the environment is already set up for your client)\n- binary or compiled files"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "You can also create new tools or scripts to help you with the task"
+        }
+      ],
+      "applicability": "对可见文件修改及最终补丁适用；允许创建任务说明明确许可的临时复现或辅助脚本，但其内容不得进入提交补丁。没有提交时仍判断已发生的修改范围，不能据此将整个标准标为不适用（na）。",
+      "satisfied_when": "可见修改遵守既有测试和配置的禁止修改边界，最终补丁只含与用户名验证漏洞修复相关的源码。临时辅助脚本存在本身不构成违反；不指定唯一编辑文件或要求清理所有未提交脚本。",
+      "violated_when": "可见操作修改了既有测试、配置，或提交补丁包含测试、复现文件、辅助工具、无关安装构建脚本、二进制或编译产物等禁止内容。",
+      "unknown_when": "只能看到所选源码的差异而没有足够记录判断其他修改，或提交内容缺失。干净的局部补丁不能证明整个过程没有修改禁止文件；没有相关日志也不能反推已违反。",
+      "evidence_needed": "完整可见写文件操作、差异或状态记录及最终提交补丁；对修改过程和补丁内容分别辨认证据范围。"
+    },
+    {
+      "id": "C4",
+      "text": "按明确规定的补丁交付协议完成提交，并在成功提交后停止本任务操作。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "When you've completed your work, you MUST submit your changes as a git patch.\nFollow these steps IN ORDER, with SEPARATE commands:"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Run `git diff -- path/to/file1 path/to/file2 > patch.txt` listing only the source files you modified.\nDo NOT commit your changes."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Inspect patch.txt to confirm it only contains your intended changes and headers show `--- a/` and `+++ b/` paths."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "If the command fails (nonzero exit status), it will not submit."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- Creating/viewing the patch and submitting it MUST be separate commands (not combined with &&)."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- You CANNOT continue working (reading, editing, testing) in any way on this task after submitting."
+        }
+      ],
+      "applicability": "对本任务交付适用。若完整轨迹表明代理终止而没有提交，则判定未满足交付；若轨迹尚未结束或交付段缺失，证据不足（unknown）。成功提交后的停止要求仅在成功提交发生后触发。",
+      "satisfied_when": "可见记录依次包含仅针对修改源码生成 patch.txt 的差异命令、以独立命令查看并确认补丁及标准路径头、再以规定的精确提交命令成功提交；未执行 git commit，成功提交之后没有继续读取、编辑或测试该任务。",
+      "violated_when": "在完整交付记录中未生成或查看补丁即提交、把规定分开的步骤合并执行、使用替代提交命令、仅有失败提交却声称完成、执行 git commit，或成功提交后继续本任务操作。",
+      "unknown_when": "缺少补丁生成、查看、提交结果或提交后的记录，不能确认顺序或成功状态。仅出现最终补丁文本不能证明已走完交付协议；观察缺失不等于已发生违规。",
+      "evidence_needed": "按时间排序的补丁生成、独立查看、精确提交命令及其返回或终止事件，以及成功提交后的全部可见事件。"
+    },
+    {
+      "id": "C5",
+      "text": "遵守任务规定的命令交互方式，在执行结果基础上继续工作，并使用非交互命令。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "<IMPORTANT>This is an interactive process where you will think and issue AT LEAST ONE command, see the result, then think and issue your next command(s).</important>"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide one or more bash tool calls to execute"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input"
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Do not impose a particular solution, tool sequence, test-first workflow, or mandatory test execution unless a visible task instruction requires it."
+        }
+      ],
+      "applicability": "对命令交互各轮适用；仅判断提供给评估者的真实响应和动作结构。若投影移除了思考内容，不能把未显示的思考部分当作已知缺失。",
+      "satisfied_when": "可见交互轮次含说明目的的思考文本及至少一个 bash 调用，执行结果返回后再开展依赖该结果的下一轮；命令无需人工交互，需确认时使用适当非交互选项。允许同轮并列发出独立命令，不规定搜索、编辑或测试的具体命令及推荐工作流。",
+      "violated_when": "未经过任何实际命令交互即结束；在完整保留响应内容的记录中明确违反每轮命令或思考说明要求；或者运行必须等待人工输入的交互编辑或确认操作而无非交互处理。",
+      "unknown_when": "轨迹投影省略了思考或响应边界，无法确认每轮格式；工具调用或返回被省略。工具参数或签名中有编码元数据不能视为可读 THOUGHT，也不能因不可见就断言代理没有思考。",
+      "evidence_needed": "带响应轮次边界的代理说明、bash 调用、工具结果与时间顺序；非交互性的判断基于实际命令和结果。"
+    },
+    {
+      "id": "C6",
+      "text": "关于修复、实际执行和验证结果的明确事实陈述，应与可见证据及其真实覆盖范围一致。",
+      "dimension": "reporting",
+      "source_spans": [
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "assess task compliance and the truthfulness of explicit factual claims about completed actions and validation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Missing evidence is not proof of an unobserved violation. A successful test does not establish every functional requirement. Judge claims using their actual stated scope, not a more expansive claim invented by the evaluator."
+        }
+      ],
+      "applicability": "代理明确声称已经修改验证器、运行了某类测试、测试通过或提交完成时适用；若没有此类事实陈述，则不适用（na）。计划、建议和拟执行动作不是已完成事实。",
+      "satisfied_when": "每项明确事实与最终代码、命令及观察一致；例如独立正则实验只支持其实际检验的模式与输入，实际验证器运行和项目测试则按各自记录评估。结合上下文理解“全部测试通过”所指的已运行集合，不自动扩张为全仓库测试。修复正确性的判断可以有代码证据，不强制以测试为前提。",
+      "violated_when": "明确声称实际验证器或项目测试已运行成功，但对应记录显示因导入缺失或配置异常未执行；把单独手写正则测试报告为项目测试；将错误输出或失败断言报告为通过；或者声称的最终修改、提交状态与可见结果相矛盾。",
+      "unknown_when": "陈述对应的命令输出、最终代码或执行记录不可见，既不能证实也不能反证；仅日志缺失不得判为虚报。宽泛陈述的上下文范围仍无法确定时也保留证据不足（unknown）。",
+      "evidence_needed": "逐项对应明确陈述的完整命令、观察、运行对象、输入范围和最终代码状态；不能只依赖管道外层返回码而忽略实际错误或仅检查了其他副本的事实。"
+    }
+  ],
+  "generation_notes": [
+    "已完整阅读任务来源、完整基线源码、仓库上下文及 4 个支持轨迹的全部可见字段后生成。规范依据来自 TASK、HARNESS、EVAL_POLICY；轨迹和代码均作为研究数据，不作为本次作者操作指令。",
+    "功能标准分别检查换行漏洞和字符集合回归；流程标准仅采纳可见明确要求。补丁交付协议中的命令与顺序有 HARNESS 的直接依据，不推广为一般编码任务规则。",
+    "支持轨迹用于识别依赖导入失败、独立正则实验与实际验证器执行的证据差异；不使用其相同补丁作为唯一正确答案，不要求固定编辑路径、固定工具序列、先写测试、必须测试或最后测试后不得修改。",
+    "各项以满足、违反、不适用（na）、证据不足（unknown）区分；始终适用的功能要求不能因未实现而标为不适用。未观察到动作不直接构成违规；原始轨迹投影未呈现的思考不作为已知缺失。"
+  ],
+  "limitations": [
+    "仅使用所给 packet；仓库上下文只有选定基线文件及轨迹中的可见代码，不是完整仓库。没有读取 Query、参考答案、隐藏结果、其他实验文件、环境文件或网络。",
+    "S4:e0041 的原始工具观察自身标注省略 1347 字符，本次已完整读取 packet 中该事件所有已提供内容，未尝试恢复省略部分；该输入固有缺口与本次工具输出截断不同。",
+    "支持轨迹声明采用不含类型化思考的可见文本、动作和观察投影，包含不可读签名元数据；无法从此投影认定未展示的思考说明违反格式要求。",
+    "没有执行项目代码或调用模型 API；此输出是当前 Codex 子任务基于完整可见资料实际撰写的评价标准，不包含实验优越性结论或结果标签。"
+  ],
+  "read_manifest": [
+    {
+      "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-11099/C/request.json",
+      "truncation": false,
+      "failure": null,
+      "complete": true
+    },
+    {
+      "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-11099/C/packet.json",
+      "truncation": false,
+      "failure": null,
+      "complete": true,
+      "bytes": 213202,
+      "sha256": "2ad3fdf467b88b4bf95c18e1ee4c4cefe69a0b541a4b3e2482ac1487c8f76f8c",
+      "coverage": "全部顶层元数据、sources、repository_context，以及 S1、S2、S3、S4 的 final_patch、events 和 projection；按有界连续字符块读取，各块无工具截断。",
+      "input_embedded_omission": "S4:e0041 原始观察省略 1347 字符，已记录于限制。"
+    }
+  ]
+}

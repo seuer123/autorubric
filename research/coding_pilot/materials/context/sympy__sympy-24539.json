@@ -1,0 +1,37 @@
+{
+  "task_id": "sympy__sympy-24539",
+  "repo": "sympy/sympy",
+  "base_commit": "193e3825645d93c73e31cdceb6d742cc6919624d",
+  "problem_statement": "`PolyElement.as_expr()` not accepting symbols\nThe method `PolyElement.as_expr()`\r\n\r\nhttps://github.com/sympy/sympy/blob/193e3825645d93c73e31cdceb6d742cc6919624d/sympy/polys/rings.py#L618-L624\r\n\r\nis supposed to let you set the symbols you want to use, but, as it stands, either you pass the wrong number of symbols, and get an error message, or you pass the right number of symbols, and it ignores them, using `self.ring.symbols` instead:\r\n\r\n```python\r\n>>> from sympy import ring, ZZ, symbols\r\n>>> R, x, y, z = ring(\"x,y,z\", ZZ)\r\n>>> f = 3*x**2*y - x*y*z + 7*z**3 + 1\r\n>>> U, V, W = symbols(\"u,v,w\")\r\n>>> f.as_expr(U, V, W)\r\n3*x**2*y - x*y*z + 7*z**3 + 1\r\n```\n",
+  "sources": [
+    {
+      "id": "source_01",
+      "path": "sympy/polys/rings.py",
+      "url": "https://raw.githubusercontent.com/sympy/sympy/193e3825645d93c73e31cdceb6d742cc6919624d/sympy/polys/rings.py",
+      "start_line": 1,
+      "end_line": 34,
+      "text": "\"\"\"Sparse polynomial rings. \"\"\"\n\nfrom __future__ import annotations\nfrom typing import Any\n\nfrom operator import add, mul, lt, le, gt, ge\nfrom functools import reduce\nfrom types import GeneratorType\n\nfrom sympy.core.expr import Expr\nfrom sympy.core.numbers import igcd, oo\nfrom sympy.core.symbol import Symbol, symbols as _symbols\nfrom sympy.core.sympify import CantSympify, sympify\nfrom sympy.ntheory.multinomial import multinomial_coefficients\nfrom sympy.polys.compatibility import IPolys\nfrom sympy.polys.constructor import construct_domain\nfrom sympy.polys.densebasic import dmp_to_dict, dmp_from_dict\nfrom sympy.polys.domains.domainelement import DomainElement\nfrom sympy.polys.domains.polynomialring import PolynomialRing\nfrom sympy.polys.heuristicgcd import heugcd\nfrom sympy.polys.monomials import MonomialOps\nfrom sympy.polys.orderings import lex\nfrom sympy.polys.polyerrors import (\n    CoercionFailed, GeneratorsError,\n    ExactQuotientFailed, MultivariatePolynomialError)\nfrom sympy.polys.polyoptions import (Domain as DomainOpt,\n                                     Order as OrderOpt, build_options)\nfrom sympy.polys.polyutils import (expr_from_dict, _dict_reorder,\n                                   _parallel_dict_from_expr)\nfrom sympy.printing.defaults import DefaultPrinting\nfrom sympy.utilities import public\nfrom sympy.utilities.iterables import is_sequence\nfrom sympy.utilities.magic import pollute\n\n",
+      "sha256": "86c2f66537bae8fcfc1bc531b988395a50d37f08bc9767109c17a82da1934dad"
+    },
+    {
+      "id": "source_02",
+      "path": "sympy/polys/rings.py",
+      "url": "https://raw.githubusercontent.com/sympy/sympy/193e3825645d93c73e31cdceb6d742cc6919624d/sympy/polys/rings.py",
+      "start_line": 556,
+      "end_line": 628,
+      "text": "class PolyElement(DomainElement, DefaultPrinting, CantSympify, dict):\n    \"\"\"Element of multivariate distributed polynomial ring. \"\"\"\n\n    def new(self, init):\n        return self.__class__(init)\n\n    def parent(self):\n        return self.ring.to_domain()\n\n    def __getnewargs__(self):\n        return (self.ring, list(self.iterterms()))\n\n    _hash = None\n\n    def __hash__(self):\n        # XXX: This computes a hash of a dictionary, but currently we don't\n        # protect dictionary from being changed so any use site modifications\n        # will make hashing go wrong. Use this feature with caution until we\n        # figure out how to make a safe API without compromising speed of this\n        # low-level class.\n        _hash = self._hash\n        if _hash is None:\n            self._hash = _hash = hash((self.ring, frozenset(self.items())))\n        return _hash\n\n    def copy(self):\n        \"\"\"Return a copy of polynomial self.\n\n        Polynomials are mutable; if one is interested in preserving\n        a polynomial, and one plans to use inplace operations, one\n        can copy the polynomial. This method makes a shallow copy.\n\n        Examples\n        ========\n\n        >>> from sympy.polys.domains import ZZ\n        >>> from sympy.polys.rings import ring\n\n        >>> R, x, y = ring('x, y', ZZ)\n        >>> p = (x + y)**2\n        >>> p1 = p.copy()\n        >>> p2 = p\n        >>> p[R.zero_monom] = 3\n        >>> p\n        x**2 + 2*x*y + y**2 + 3\n        >>> p1\n        x**2 + 2*x*y + y**2\n        >>> p2\n        x**2 + 2*x*y + y**2 + 3\n\n        \"\"\"\n        return self.new(self)\n\n    def set_ring(self, new_ring):\n        if self.ring == new_ring:\n            return self\n        elif self.ring.symbols != new_ring.symbols:\n            terms = list(zip(*_dict_reorder(self, self.ring.symbols, new_ring.symbols)))\n            return new_ring.from_terms(terms, self.ring.domain)\n        else:\n            return new_ring.from_dict(self, self.ring.domain)\n\n    def as_expr(self, *symbols):\n        if symbols and len(symbols) != self.ring.ngens:\n            raise ValueError(\"not enough symbols, expected %s got %s\" % (self.ring.ngens, len(symbols)))\n        else:\n            symbols = self.ring.symbols\n\n        return expr_from_dict(self.as_expr_dict(), *symbols)\n\n    def as_expr_dict(self):\n        to_sympy = self.ring.domain.to_sympy\n        return {monom: to_sympy(coeff) for monom, coeff in self.iterterms()}\n",
+      "sha256": "3e68669a7e1113c048624271bf09df0baef5e473dbbf471a986ee346d613f438"
+    }
+  ],
+  "retrieval": {
+    "basis": "issue_only",
+    "strategy": "Select paths from explicit issue references or issue-named symbols; validate inferred standard module paths against baseline source definitions. Fetch raw at base_commit; retain complete short files or explicitly enumerated line excerpts. Preserve UTF-8 source text exactly.",
+    "source_bytes": 3846,
+    "notes": [
+      "Issue explicitly links rings.py and PolyElement.as_expr(); include imports plus PolyElement declaration and methods through as_expr_dict().",
+      "sympy/polys/rings.py: selected line excerpts only; all lines outside [(1, 34), (556, 628)] are omitted, including surrounding repository context. Original file has 2467 lines / 68978 UTF-8 bytes.",
+      "Selected baseline files/excerpts only; this is not a whole-repository context. Any documented examples are original source text, not benchmark gold tests."
+    ]
+  },
+  "available": true
+}

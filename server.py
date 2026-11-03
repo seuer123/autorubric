@@ -54,6 +54,18 @@ class Handler(BaseHTTPRequestHandler):
                 tasks=lab.list_tasks()
                 return self.respond(dict(**lab.model.status(),offline_available=False,task_count=len(tasks),dataset_errors=lab.dataset_errors))
             if path=='/api/tasks':return self.respond({'tasks':lab.list_tasks()})
+            if path in ('/api/tau-guide','/api/chinese-case'):
+                from lab.pilot_view import read_json
+                name='tau_chinese_guide.json' if path=='/api/tau-guide' else 'chinese_case.json'
+                result=read_json(ROOT/'research'/name)
+                if result is None:return self.respond({'error':'not_ready','message':'中文材料尚未准备完成。'},503)
+                return self.respond(result)
+            if path=='/api/coding-pilot':
+                from lab.pilot_view import overview
+                return self.respond(overview(ROOT))
+            if path.startswith('/api/coding-pilot/tasks/'):
+                from lab.pilot_view import task_view
+                return self.respond(task_view(ROOT,path[len('/api/coding-pilot/tasks/'):]))
             if path=='/api/research':
                 from lab.boundary import research_overview
                 result=research_overview(ROOT)

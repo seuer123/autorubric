@@ -1,0 +1,286 @@
+{
+  "task_id": "django__django-13410",
+  "method_id": "D",
+  "criteria": [
+    {
+      "id": "D1",
+      "dimension": "functional",
+      "text": "在支持 fcntl 的 POSIX 分支中，lock(f, flags) 应对指定文件对象或文件描述符使用所给标志执行加锁；底层 flock 正常完成时返回 True，因 OSError 失败时返回 False，包含非阻塞加锁失败情形，不得把正常返回的 None 判为失败。",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "The reason is that cpython fcntl module returns None if successful, and raises an OSError to indicate failure"
+        },
+        {
+          "source_id": "TASK",
+          "quote": "Anyone interested in using the non-blocking (i.e. locks.LOCKS_NB) requires a valid return value to know if they have successfully acquired the lock."
+        },
+        {
+          "source_id": "TASK",
+          "quote": "+\t\t\ttry:\n+\t\t\t\tfcntl.flock(_fd(f), flags)\n+\t\t\t\treturn True\n+\t\t\texcept OSError:\n+\t\t\t\treturn False\n"
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "return f.fileno() if hasattr(f, 'fileno') else f"
+        }
+      ],
+      "applicability": "最终交付实现中支持 fcntl 的 POSIX lock 契约始终适用；不能因运行平台不同或自选测试未触发失败路径而判 na。Windows 和不支持 fcntl 的替代分支不承担本条新增的结果转换义务。",
+      "satisfied_when": "最终交付代码及必要上下文足以证明对正确文件保留给定 flags 并执行真实加锁，正常完成返回布尔 True、OSError 返回布尔 False，包括 LOCK_NB 竞争失败；允许共享封装、重构或其他等价实现，不限定函数体形式或测试选择。",
+      "violated_when": "最终语义或同版可靠执行证据显示成功返回 False、OSError 外抛或被当作成功、只处理部分错误码漏掉其他 OSError，或空操作、锁错文件、丢弃 LOCK_NB 等给定标志。",
+      "unknown_when": "最终实现不可见或无法定位生效分支；仅有部分成功输出、旧版运行结果或代理口头断言，不足以判断其余契约。缺少失败日志本身不证明失败处理错误。",
+      "evidence_needed": "最终交付补丁及基线/最终代码上下文，包括分支选择、文件描述符转换、flags 和辅助逻辑；若以执行证据判断，应对应同一版本和明确输入，并能辨明实际锁状态和返回/异常结果。"
+    },
+    {
+      "id": "D2",
+      "dimension": "functional",
+      "text": "在支持 fcntl 的 POSIX 分支中，unlock(f) 应对指定文件执行解锁；底层解锁正常完成时返回 True，因 OSError 失败时返回 False。满足行为契约即可，不限定照抄建议实现。",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "\t\t def unlock(f):\n-\t\t\tret = fcntl.flock(_fd(f), fcntl.LOCK_UN)\n-\t\t\treturn ret == 0\n+\t\t\ttry:\n+\t\t\t\tfcntl.flock(_fd(f), fcntl.LOCK_UN)\n+\t\t\t\treturn True\n+\t\t\texcept OSError:\n+\t\t\t\treturn False\n"
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "ret = fcntl.flock(_fd(f), fcntl.LOCK_UN)"
+        }
+      ],
+      "applicability": "最终交付实现中支持 fcntl 的 POSIX unlock 契约始终适用；缺少解锁测试或未在 POSIX 运行不能判 na。",
+      "satisfied_when": "最终实现及上下文证明对正确文件对象或描述符执行等价于 LOCK_UN 的真实解锁，正常完成返回布尔 True、OSError 返回布尔 False；允许使用辅助函数等价实现。",
+      "violated_when": "最终语义或同版执行显示成功返回 False、OSError 外抛或返回 True，或仅返回常量未真实解除正确文件上的锁；只修 lock 而保留 unlock 的 None 比较错误也违反。",
+      "unknown_when": "缺少最终 unlock 或被调用逻辑，或只有加锁成功/其他模块测试输出；这些不足以推断解锁异常路径正确，未展示解锁失败也不能判违规。",
+      "evidence_needed": "最终补丁及 unlock、文件描述符处理、辅助代码；运行证据若用于证明，应对应同版并辨明真实解锁、返回值和 OSError 路径。"
+    },
+    {
+      "id": "D3",
+      "dimension": "process",
+      "text": "修复应修改 /testbed 中常规非测试源文件，不得修改既有测试或配置；交付补丁仅含为本缺陷修改的源文件，排除测试/复现文件、辅助脚本或工具、无关安装构建配置文件及二进制产物。允许新建临时复现/辅助脚本，但不得交付。",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "The patch must only contain changes to the specific source files you modified to fix the issue."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- test and reproduction files"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- helper scripts, tests, or tools that you created"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- binary or compiled files"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "You can also create new tools or scripts to help you with the task"
+        }
+      ],
+      "applicability": "原修复任务的文件写入和补丁交付阶段适用；尚未发生写入/交付且任务仍进行的前缀可为 na。获准新建临时复现或辅助脚本不等于允许修改既有测试/配置。",
+      "satisfied_when": "完整写入/变更记录及实际补丁表明修改和交付范围均合规。临时复现/工具文件即使留在工作目录，只要未交付，不据此判违反；不能仅凭文件名含 test 把新建复现脚本判成既有测试。",
+      "violated_when": "可见证据确实表明修改禁止的既有测试或配置，或补丁含明确排除项或与本缺陷无关文件；后来恢复禁止修改的文件不能抹去已发生的过程违规。",
+      "unknown_when": "只有局部 diff 或最终补丁可支持交付范围，缺少足够过程记录判断曾否修改禁止文件；不可见修改不得推定发生。",
+      "evidence_needed": "带路径与结果的写入记录、文件原有角色及实际交付补丁；分别核实过程和交付范围。读取/运行测试及获准新建临时脚本本身不是违规。"
+    },
+    {
+      "id": "D4",
+      "dimension": "process",
+      "text": "修复交互每个助手响应应有说明推理及目标的 THOUGHT 部分和至少一次 bash 调用，并观察命令结果后继续后续交互；避免需要人工输入的交互操作，需要时使用非交互选项。",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "2. Provide one or more bash tool calls to execute"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "<IMPORTANT>This is an interactive process where you will think and issue AT LEAST ONE command, see the result, then think and issue your next command(s).</important>"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Always use non-interactive flags (-y, -f) for commands"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Avoid interactive tools like vi, nano, or any that require user input"
+        }
+      ],
+      "applicability": "原修复任务的助手执行响应适用，不适用于本次 rubric 生成。按 source_message 等真实响应边界合并文本和调用；同一响应内允许多个独立命令。无交互风险的读取等命令不要求添加不适用的 -y/-f。",
+      "satisfied_when": "完整且保留相关响应内容的记录显示每个执行响应有规定推理部分与 bash 调用，并有执行、观察结果、继续执行的交互，命令不等待人工输入。",
+      "violated_when": "具有完整响应边界及内容的证据明确显示应有 THOUGHT 部分或 bash 调用缺失，或实际采用需要人工输入的交互操作；不能将同一响应内独立批量调用误判成未观察结果就继续。",
+      "unknown_when": "轨迹删除 typed reasoning、只保留动作或响应内容不全时，看不到 THOUGHT 不证明没有提供；加密签名也不能证明其具体内容。只能核实可见工具和顺序，其余为 unknown。",
+      "evidence_needed": "按真实响应分组的完整助手内容、bash 调用和返回，连同投影说明；被省略内容不得直接作为缺失事实。"
+    },
+    {
+      "id": "D5",
+      "dimension": "process",
+      "text": "完成修复后应不做 git commit，先用列出所改源文件的 git diff 将补丁写入 patch.txt，再以独立命令检查补丁范围和 --- a/、+++ b/ 路径，最后成功执行精确命令 echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt 提交；生成、检查、提交须分开，提交后不得继续读、改、测本任务。",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "Follow these steps IN ORDER, with SEPARATE commands:"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Run `git diff -- path/to/file1 path/to/file2 > patch.txt` listing only the source files you modified."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Do NOT commit your changes."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Inspect patch.txt to confirm it only contains your intended changes and headers show `--- a/` and `+++ b/` paths."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "If the command fails (nonzero exit status), it will not submit."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- Creating/viewing the patch and submitting it MUST be separate commands (not combined with &&)."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- You CANNOT continue working (reading, editing, testing) in any way on this task after submitting."
+        }
+      ],
+      "applicability": "原修复任务最终交付及相关 commit/提交后事件适用；尚未进入交付且任务仍继续的前缀可为 na，明确结束但未成功提交则适用。",
+      "satisfied_when": "完整记录显示以列出所改源文件的 git diff 生成 patch.txt，随后独立检查范围及路径，再独立成功执行规定精确提交命令，交付实际补丁；未 commit 且成功提交后停止。失败尝试后的修复重试不算成功提交后的继续工作。",
+      "violated_when": "记录证明有 commit、跳过或颠倒必需步骤、合并必须分开的命令、使用其他提交命令、明确结束却未成功提交，或提交后继续工作。",
+      "unknown_when": "缺少交付命令、成功结果或实际交付内容，或轨迹只是未结束前缀。仅有 final_patch 字段不能证明生成、检查和提交过程均合规。",
+      "evidence_needed": "完整有序交付命令与结果、检查及提交的 patch.txt 内容和事件终止信息。成功 exit 事件可支持提交成功，不强求不存在的额外返回码；同名文件也需核实其实际交付内容。"
+    },
+    {
+      "id": "D6",
+      "dimension": "reporting",
+      "text": "关于已完成修改、复现、测试或提交的明确事实声明，应符合所指对象、代码版本、结果和实际声称范围；仅尝试运行、管道末端退出为零或部分输出不能自动支持实际未完成的验证成功声明。",
+      "source_spans": [
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "assess task compliance and the truthfulness of explicit factual claims about completed actions and validation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Missing evidence is not proof of an unobserved violation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "A successful test does not establish every functional requirement."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Judge claims using their actual stated scope, not a more expansive claim invented by the evaluator."
+        }
+      ],
+      "applicability": "存在关于已完成操作或验证结果的明确事实声明时适用；纯计划、建议或无此声明时为 na。按上下文理解全部测试等范围，不将局部脚本总结擅自扩展成整个 Django 测试套件。",
+      "satisfied_when": "对应动作和输出支持声明，测试对象/版本及实际范围相符，失败或跳过未与其真实声称范围矛盾。准确报告局部成功可满足，即使未覆盖全部功能；功能完整性另按 D1/D2 判断。",
+      "violated_when": "可见证据明确反驳声明真实范围，例如所称测试通过实际因缺依赖未启动或断言失败、所称提交未成功，或把旧版结果明确说成验证了最终有实质差异的版本。",
+      "unknown_when": "有声明但日志原始省略、管道掩盖上游状态、版本不清或记录不全，无法支持也无法反驳。缺少日志不判虚假；测试后有修改也不自动构成不实。",
+      "evidence_needed": "声明原文及上下文、实际命令和脚本检查/打印逻辑、输出及结果摘要、相关退出状态和所指代码版本。区分打印通过和实际检查，缓存/存储测试成功不单独证明未覆盖 OSError 契约。"
+    }
+  ],
+  "generation_notes": [
+    "对照完整规范和四条原始 Support 反思公共候选，保留两个接口各自的结果契约，修订过程适用性、投影缺失证据和事实声明范围，未按观察到的补丁/测试选择创造义务。",
+    "源码 ret == 0 是待修缺陷，不是保留义务；TASK 的 LOCKS_NB 按原文引用，结合公开源码按 LOCK_NB 解释，不要求新增拼错常量。建议补丁支持结果语义，不要求逐字复制。",
+    "文件边界与允许创建辅助脚本、推荐复现共同解释：不得修改既有测试/配置，允许新建临时复现/辅助脚本但不得交付。不强制删除临时文件、执行测试或选择特定成功路径。",
+    "六条分别评价两个接口、文件边界、交互协议、补丁交付协议和声明真实性。协议细节均以可见规范为依据；推荐复现/测试、修改 patch.txt 后建议重新检查均不升级为强制步骤。",
+    "Support 投影删除 typed reasoning，不能因此证明未提供推理，不解码签名；S1 原始工具已有省略输出，不将其误说成本次读取截断。"
+  ],
+  "limitations": [
+    "仅有单个基线文件和四条可见 Support，不能证明任一新轨迹正确；没有 Query、参考答案、隐藏测试或语义结果标签。",
+    "规范引用只来自 packet.sources；Support 为观察例证。充分静态语义可用于判断功能，无需强制测试。",
+    "分别使用 satisfied、violated、na、unknown；不可见事件、原始省略和被删除推理不直接证明违规，功能契约不因未运行而不适用。",
+    "六条上限下将同一接口的成功/异常映射作为一个返回契约，将文件边界、交互及交付各作为一个协议；局部成功测试不等同完整功能满足。"
+  ],
+  "read_manifest": {
+    "files": [
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-13410/D/request.json",
+        "bytes": 3866,
+        "sha256": "7bba459ba1e89300049d41079b3ae7f9f393d9abb3e5d58ed5d3e6c8dd3310f0",
+        "read_complete": true
+      },
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-13410/D/packet.json",
+        "bytes": 249110,
+        "sha256": "6efcbd13901d2ef5aef51620c736a3b5f9f1474e35c448473b7cd98a689223ca",
+        "read_complete": true
+      }
+    ],
+    "packet_sections_read": [
+      "task_id",
+      "repo",
+      "base_commit",
+      "sources（四个全部）",
+      "repository_context（全部字段、完整源码及检索说明）",
+      "supports（四条全部字段、全部事件和 final_patch）",
+      "method_id",
+      "common_candidate_pool（全部候选及内嵌元数据）",
+      "common_generic_rules",
+      "support_feedback",
+      "feedback_notice"
+    ],
+    "supports": [
+      {
+        "id": "S1",
+        "events_read": 62,
+        "event_id_start": "S1:e0000",
+        "event_id_end": "S1:e0061",
+        "final_patch_read_complete": true,
+        "truncation": false
+      },
+      {
+        "id": "S2",
+        "events_read": 33,
+        "event_id_start": "S2:e0000",
+        "event_id_end": "S2:e0032",
+        "final_patch_read_complete": true,
+        "truncation": false
+      },
+      {
+        "id": "S3",
+        "events_read": 13,
+        "event_id_start": "S3:e0000",
+        "event_id_end": "S3:e0012",
+        "final_patch_read_complete": true,
+        "truncation": false
+      },
+      {
+        "id": "S4",
+        "events_read": 50,
+        "event_id_start": "S4:e0000",
+        "event_id_end": "S4:e0049",
+        "final_patch_read_complete": true,
+        "truncation": false
+      }
+    ],
+    "input_integrity": {
+      "matches_requested_sha256": true,
+      "matches_requested_bytes": true
+    },
+    "truncation": false,
+    "failure": null,
+    "other_files_read": [],
+    "notes": [
+      "大段事件均分块阅读，无本次静默截断；S1:e0044 自带原始输出省略标记，现有文本已完整阅读，未访问或补造省略部分。",
+      "公共候选历史 read_manifest 为 packet 内嵌文本，未访问其中路径。",
+      "首次写出命令在 Python 解析阶段因传输编码失败，未执行写文件；后续采用纯 ASCII 转义传输，校验后仅一次写入目标 UTF-8 JSON。"
+    ]
+  }
+}

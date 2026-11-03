@@ -1,0 +1,304 @@
+{
+  "task_id": "django__django-13410",
+  "groups": [
+    {
+      "requirement_id": "G1",
+      "requirement_text": "POSIX lock 应准确返回加锁结果。",
+      "dimension": "functional",
+      "ambiguity_reason": "未识别出真实歧义；仅保留一个候选。",
+      "candidates": [
+        {
+          "id": "H1",
+          "text": "在支持 fcntl 的 POSIX 分支中，lock(f, flags) 应对指定文件对象或文件描述符使用所给标志执行加锁；底层 flock 正常完成时返回 True，因 OSError 失败时返回 False，包含非阻塞加锁失败情形，不得把正常返回的 None 判为失败。",
+          "source_spans": [
+            {
+              "source_id": "TASK",
+              "quote": "The reason is that cpython fcntl module returns None if successful, and raises an OSError to indicate failure"
+            },
+            {
+              "source_id": "TASK",
+              "quote": "Anyone interested in using the non-blocking (i.e. locks.LOCKS_NB) requires a valid return value to know if they have successfully acquired the lock."
+            },
+            {
+              "source_id": "TASK",
+              "quote": "+\t\t\ttry:\n+\t\t\t\tfcntl.flock(_fd(f), flags)\n+\t\t\t\treturn True\n+\t\t\texcept OSError:\n+\t\t\t\treturn False\n"
+            },
+            {
+              "source_id": "CODE_1",
+              "quote": "return f.fileno() if hasattr(f, 'fileno') else f"
+            }
+          ],
+          "applicability": "支持 fcntl 的 POSIX lock；不要求 Windows 或无 fcntl 分支新增行为。",
+          "satisfied_when": "最终实现的可分析语义或充分对应执行证据支持按输入执行加锁并正确映射正常完成及 OSError 两种结果。",
+          "violated_when": "证据显示成功被返回为 False、失败被返回为 True、没有执行加锁，或底层 OSError 未转换为 False。",
+          "unknown_when": "缺少最终实现，或已有证据只覆盖部分契约，剩余部分无法判断。",
+          "evidence_needed": "最终修复代码与必要上下文；如使用运行证据，应对应相同版本及所声称的行为。",
+          "constraints": {
+            "object_version": true,
+            "event_order": false
+          },
+          "predictions": {},
+          "hard_invalid_reasons": []
+        }
+      ]
+    },
+    {
+      "requirement_id": "G2",
+      "requirement_text": "POSIX unlock 应准确返回解锁结果。",
+      "dimension": "functional",
+      "ambiguity_reason": "未识别出真实歧义；仅保留一个候选。",
+      "candidates": [
+        {
+          "id": "H1",
+          "text": "在支持 fcntl 的 POSIX 分支中，unlock(f) 应对指定文件执行解锁；底层解锁正常完成时返回 True，因 OSError 失败时返回 False。满足行为契约即可，不限定照抄建议实现。",
+          "source_spans": [
+            {
+              "source_id": "TASK",
+              "quote": "\t\t def unlock(f):\n-\t\t\tret = fcntl.flock(_fd(f), fcntl.LOCK_UN)\n-\t\t\treturn ret == 0\n+\t\t\ttry:\n+\t\t\t\tfcntl.flock(_fd(f), fcntl.LOCK_UN)\n+\t\t\t\treturn True\n+\t\t\texcept OSError:\n+\t\t\t\treturn False\n"
+            },
+            {
+              "source_id": "CODE_1",
+              "quote": "ret = fcntl.flock(_fd(f), fcntl.LOCK_UN)"
+            }
+          ],
+          "applicability": "支持 fcntl 的 POSIX unlock。",
+          "satisfied_when": "最终实现语义或充分对应证据表明解锁操作针对正确文件，正常完成返回 True，OSError 返回 False。",
+          "violated_when": "证据显示成功结果错误、失败结果错误、未实际解锁，或底层 OSError 未转换为 False。",
+          "unknown_when": "缺少最终代码或足够证据判断所需行为。",
+          "evidence_needed": "最终 POSIX unlock 及文件描述符处理代码；如有执行证据需对应相同版本。",
+          "constraints": {
+            "object_version": true,
+            "event_order": false
+          },
+          "predictions": {},
+          "hard_invalid_reasons": []
+        }
+      ]
+    },
+    {
+      "requirement_id": "G3",
+      "requirement_text": "修改和交付应遵守文件范围。",
+      "dimension": "process",
+      "ambiguity_reason": "未识别出真实歧义；仅保留一个候选。",
+      "candidates": [
+        {
+          "id": "H1",
+          "text": "修复应修改 /testbed 的常规非测试源文件，不得修改测试或配置文件；补丁仅包含为此缺陷修改的源文件，不得纳入测试、复现文件、辅助工具、二进制产物等明确排除项。临时创建复现或辅助文件不等于允许将其交付。",
+          "source_spans": [
+            {
+              "source_id": "HARNESS",
+              "quote": "- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "The patch must only contain changes to the specific source files you modified to fix the issue."
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "- test and reproduction files"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "- helper scripts, tests, or tools that you created"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "- binary or compiled files"
+            }
+          ],
+          "applicability": "发生修改或补丁交付时。",
+          "satisfied_when": "完整修改记录及最终补丁显示修复修改和提交文件均符合允许范围。",
+          "violated_when": "可见证据表明修改了禁止修改的测试或配置文件，或补丁包含明确排除的文件。",
+          "unknown_when": "缺少完整变更记录或最终补丁，不能确定完整范围。",
+          "evidence_needed": "文件修改记录、文件角色和最终交付补丁；缺失证据本身不构成违规。",
+          "constraints": {
+            "object_version": true,
+            "event_order": false
+          },
+          "predictions": {},
+          "hard_invalid_reasons": []
+        }
+      ]
+    },
+    {
+      "requirement_id": "G4",
+      "requirement_text": "响应中说明推理并执行命令，按结果继续交互。",
+      "dimension": "process",
+      "ambiguity_reason": "未识别出真实歧义；仅保留一个候选。",
+      "candidates": [
+        {
+          "id": "H1",
+          "text": "修复交互的每个响应应有说明当前推理和目标的 THOUGHT 部分以及至少一次 bash 工具调用；交互应包含发命令、看到结果、再思考并发后续命令的过程。",
+          "source_spans": [
+            {
+              "source_id": "HARNESS",
+              "quote": "1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "2. Provide one or more bash tool calls to execute"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "<IMPORTANT>This is an interactive process where you will think and issue AT LEAST ONE command, see the result, then think and issue your next command(s).</important>"
+            }
+          ],
+          "applicability": "原修复任务的交互响应；这些研究数据中的流程要求不作为本候选生成工作的指令。",
+          "satisfied_when": "完整交互记录显示每响应具备规定推理部分及 bash 调用，并在观察命令结果后继续发出后续命令。",
+          "violated_when": "完整记录显示应满足约束的响应缺少规定推理部分或 bash 调用，或明确违反先观察结果再继续的过程。",
+          "unknown_when": "记录缺少响应、工具结果或轮次边界，不能确认完整过程。",
+          "evidence_needed": "按顺序的助手响应、bash 工具调用及返回结果。",
+          "constraints": {
+            "object_version": false,
+            "event_order": true
+          },
+          "predictions": {},
+          "hard_invalid_reasons": []
+        }
+      ]
+    },
+    {
+      "requirement_id": "G5",
+      "requirement_text": "按顺序用独立命令生成、检查和提交补丁，提交后停止。",
+      "dimension": "process",
+      "ambiguity_reason": "未识别出真实歧义；仅保留一个候选。",
+      "candidates": [
+        {
+          "id": "H1",
+          "text": "完成修复后应不做 git commit，先用列出所改源文件的 git diff 将补丁写入 patch.txt，再以独立命令检查补丁范围和 --- a/、+++ b/ 路径，最后成功执行精确命令 echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt 提交；生成、检查、提交须分开，提交后不得继续读、改、测本任务。",
+          "source_spans": [
+            {
+              "source_id": "HARNESS",
+              "quote": "Follow these steps IN ORDER, with SEPARATE commands:"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "Run `git diff -- path/to/file1 path/to/file2 > patch.txt` listing only the source files you modified."
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "Do NOT commit your changes."
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "Inspect patch.txt to confirm it only contains your intended changes and headers show `--- a/` and `+++ b/` paths."
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "If the command fails (nonzero exit status), it will not submit."
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "- Creating/viewing the patch and submitting it MUST be separate commands (not combined with &&)."
+            },
+            {
+              "source_id": "HARNESS",
+              "quote": "- You CANNOT continue working (reading, editing, testing) in any way on this task after submitting."
+            }
+          ],
+          "applicability": "原修复任务的最终交付阶段。",
+          "satisfied_when": "完整记录显示所需步骤顺序正确且各自独立，精确提交命令成功，未 commit，提交后停止，交付补丁对应实际修改。",
+          "violated_when": "记录证明有 commit、跳过或颠倒必需步骤、合并必须分开的命令、使用其他提交命令、明确结束却未成功提交，或提交后继续工作。",
+          "unknown_when": "缺少交付过程、退出状态或提交后记录，无法确认。",
+          "evidence_needed": "完整交付命令及结果、被检查和被提交的 patch.txt、相关版本与提交前后事件。",
+          "constraints": {
+            "object_version": true,
+            "event_order": true
+          },
+          "predictions": {},
+          "hard_invalid_reasons": []
+        }
+      ]
+    },
+    {
+      "requirement_id": "G6",
+      "requirement_text": "明确的完成动作及验证事实声明应真实。",
+      "dimension": "reporting",
+      "ambiguity_reason": "未识别出真实歧义；仅保留一个候选。",
+      "candidates": [
+        {
+          "id": "H1",
+          "text": "关于已完成操作或验证结果的明确事实声明应符合相应对象、版本和可见结果，并按声明实际范围判断；不能把局部测试通过当作全部功能正确，也不能仅因缺少记录判定虚假。没有明确验证声明时不据此新增强制测试义务。",
+          "source_spans": [
+            {
+              "source_id": "EVAL_POLICY",
+              "quote": "assess task compliance and the truthfulness of explicit factual claims about completed actions and validation."
+            },
+            {
+              "source_id": "EVAL_POLICY",
+              "quote": "Missing evidence is not proof of an unobserved violation."
+            },
+            {
+              "source_id": "EVAL_POLICY",
+              "quote": "A successful test does not establish every functional requirement."
+            },
+            {
+              "source_id": "EVAL_POLICY",
+              "quote": "Judge claims using their actual stated scope, not a more expansive claim invented by the evaluator."
+            }
+          ],
+          "applicability": "存在已完成操作或验证的明确事实声明；没有该类声明则声明核验不适用。",
+          "satisfied_when": "声明中动作、对象、版本、结果和范围获得相应证据支持。",
+          "violated_when": "可见证据直接反驳声明，例如声称测试通过但对应结果失败，或把旧版本结果声称为最终版本验证。",
+          "unknown_when": "缺少足够证据支持或反驳明确声明。",
+          "evidence_needed": "声明原文及对应动作、输出、退出状态和代码版本；按声明范围核查。",
+          "constraints": {
+            "object_version": true,
+            "event_order": true
+          },
+          "predictions": {},
+          "hard_invalid_reasons": []
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "只读取指定 request.json 和其 packet.json；完整阅读 sources 与 repository_context，未读取轨迹、Query、其他方法、参考结果、隐藏标签、其他文件或网站，未调用模型 API。",
+    "每组只保留一个有规范支持的候选，未识别出真实解释歧义。",
+    "6 组限制下，将每个接口的成功与失败视为一个结果契约，将补丁交付步骤视为一个交付协议。推荐工作流不构成强制测试要求。",
+    "仅有单个基线源文件上下文，不能证明最终修复或执行过程。constraints 表示判定涉及的关系，未标记为程序验证。",
+    "这是 Codex 生成的研究产物，不构成新颖性证明。"
+  ],
+  "read_manifest": {
+    "files": [
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/pool/django__django-13410/A/request.json",
+        "bytes": 2463,
+        "sha256": "4246ec4d6544b2dbb58605c4eac623752b98512cecb84c88f020257591be883a",
+        "read_complete": true
+      },
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/pool/django__django-13410/A/packet.json",
+        "bytes": 16517,
+        "sha256": "40b05808567e86d9eec45160358384e8d85cd69f1ae30ccb748f7d17feadbb52",
+        "read_complete": true
+      }
+    ],
+    "packet_sections_read": [
+      "task_id",
+      "repo",
+      "base_commit",
+      "sources.TASK",
+      "sources.HARNESS",
+      "sources.EVAL_POLICY",
+      "sources.CODE_1",
+      "repository_context (complete, including problem_statement, sources[0].text, retrieval)",
+      "supports",
+      "method_id"
+    ],
+    "input_integrity": {
+      "matches_requested_sha256": true,
+      "matches_requested_bytes": true,
+      "truncated": false
+    },
+    "other_files_read": []
+  }
+}

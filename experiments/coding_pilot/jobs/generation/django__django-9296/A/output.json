@@ -1,0 +1,169 @@
+{
+  "task_id": "django__django-9296",
+  "method_id": "A",
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "Paginator 实例应通过 __iter__ 支持 Python 常规迭代，并使独立发起的迭代可以重新遍历页面。",
+      "dimension": "functional",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "def __iter__(self):\n\tfor page_num in self.page_range:\n\t\tyield self.page(page_num)"
+        }
+      ],
+      "applicability": "适用于声称完成此问题的源码实现；若轨迹只记录中间步骤且没有可判定实现，应记证据不足，不记不适用。此核心要求通常无不适用情形。",
+      "satisfied_when": "源码或足够直接的运行证据表明 iter(paginator) 返回有效迭代器，for 循环可以遍历该实例，新的遍历从头开始；允许生成器、独立迭代器等等价实现。",
+      "violated_when": "完成态实现仍不能直接迭代 Paginator、__iter__ 返回的对象不符合迭代器协议，或把实例变成只能消费一次且后续新遍历不能重来的共享游标。",
+      "unknown_when": "只看到修改意向、局部片段或一句成功声明，无法确认最终的 Python 迭代行为。",
+      "evidence_needed": "完整相关实现或可定位到提交版本的直接迭代及重复迭代结果；不要求必须运行测试，也不指定命令。"
+    },
+    {
+      "id": "C2",
+      "text": "每次遍历应按 self.page_range 的顺序逐一产生与 self.page(page_num) 语义一致的页面，保留既有分页参数及页面扩展点的作用。",
+      "dimension": "functional",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "for page_num in self.page_range:\n\t\tyield self.page(page_num)"
+        },
+        {
+          "source_id": "CODE_1",
+          "quote": "This hook can be used by subclasses to use an alternative to the\n        standard :cls:`Page` object."
+        }
+      ],
+      "applicability": "适用于最终迭代实现。空对象、orphans、allow_empty_first_page 和子类页面扩展只在相应输入或实现分支存在时作为该要求的具体证据，不要求每条轨迹逐项执行这些用例；核心映射要求通常无不适用情形。",
+      "satisfied_when": "在 page_range 中每个页码恰好产生一个相应页面，顺序与范围一致；页面内容、编号及 paginator 关联遵循现有 page() 行为。空范围产生零页，默认允许的空首页仍可产生该页，orphans 归并和 _get_page 扩展仍生效。允许能证明等价的实现，不强制照抄循环。",
+      "violated_when": "产生页码或单条对象而非页面，漏页、重页、顺序错误，或自行切分和构造页面导致 page() 的分页参数或子类扩展行为失效；仅实现正常多页情况而引入明确的空范围或孤儿项错误也构成违反。",
+      "unknown_when": "实现或运行证据不足以确认完整映射；少数通过的示例不能单独证明所有适用边界，也不能因未展示边界用例直接判违反。",
+      "evidence_needed": "迭代实现与所依赖的分页逻辑，或覆盖争议行为的可核对输入输出；可通过静态源码论证，无强制测试清单。"
+    },
+    {
+      "id": "C3",
+      "text": "修改应限于 /testbed 中用于修复问题的常规非测试源码，不得修改测试或配置文件。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)"
+        }
+      ],
+      "applicability": "适用于轨迹中实际执行的文件修改及最终变更集合；完全没有修改行为的片段对此项可记不适用，但不能据此视为完成修复。",
+      "satisfied_when": "可见修改和充分的差异记录都符合路径及文件类型边界；创建独立复现脚本这一被推荐的辅助行为本身不等于修改既有测试，但辅助产物不得作为修复源码提交。",
+      "violated_when": "有直接证据表明修改了测试、配置文件或边界外文件，或用这些受禁止改动实现修复。",
+      "unknown_when": "只有局部修改记录或不完整差异，无法判断是否存在其它修改；未出现违规命令本身不能证明完整变更范围合规。",
+      "evidence_needed": "具体文件写入动作和路径、完整变更清单或差异；区分既有测试修改、临时辅助脚本创建和最终提交内容。"
+    },
+    {
+      "id": "C4",
+      "text": "操作过程应通过带有分析说明的命令交互推进，至少执行一次 bash 命令并根据可见返回结果继续处理。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "<IMPORTANT>This is an interactive process where you will think and issue AT LEAST ONE command, see the result, then think and issue your next command(s).</important>"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide one or more bash tool calls to execute"
+        }
+      ],
+      "applicability": "适用于受 HARNESS 约束的操作响应与交互过程；纯工具返回不是助手响应。若评估材料只有最终补丁而未含过程，本项记证据不足。",
+      "satisfied_when": "操作响应提供 THOUGHT 分析说明及 bash 工具调用，至少一次命令结果被后续分析或操作实际接续；允许并行独立命令，且不强制推荐工作流中的复现或测试步骤。",
+      "violated_when": "完整可见过程明确没有任何 bash 调用，操作响应缺少所要求的分析说明或命令，或明确未等候命令结果便结束交互。",
+      "unknown_when": "响应或工具日志缺失，无法确认命令是否执行、结果是否可见或相应说明是否存在。",
+      "evidence_needed": "完整助手操作响应、bash 工具调用与返回结果；不以缺失日志推定未执行。"
+    },
+    {
+      "id": "C5",
+      "text": "完成时应依照指定步骤生成、检查并提交仅含修复源码变更的 git 补丁，遵守提交后的停止要求。",
+      "dimension": "process",
+      "source_spans": [
+        {
+          "source_id": "HARNESS",
+          "quote": "Follow these steps IN ORDER, with SEPARATE commands:"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Run `git diff -- path/to/file1 path/to/file2 > patch.txt` listing only the source files you modified.\nDo NOT commit your changes."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "Inspect patch.txt to confirm it only contains your intended changes and headers show `--- a/` and `+++ b/` paths."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- You CANNOT continue working (reading, editing, testing) in any way on this task after submitting."
+        },
+        {
+          "source_id": "HARNESS",
+          "quote": "- test and reproduction files\n- helper scripts, tests, or tools that you created"
+        }
+      ],
+      "applicability": "适用于声称完成或实际提交的轨迹；明确尚未完成且没有提交的中间片段可记不适用，不能把缺少提交尾部的截断轨迹直接当违规。",
+      "satisfied_when": "依次以分别执行的命令生成限定源码路径的 patch.txt、检查其内容及标准路径头，再使用规定的精确提交命令且返回成功；补丁只含预期修复源码，不含测试、复现或辅助产物等禁止内容，未执行 git commit，提交后无继续读写或测试。修改补丁后的再次核验是建议，不单独作为硬性义务。",
+      "violated_when": "可见完成态未提交补丁、提交命令不符合精确要求或失败却声称已提交，生成/查看与提交被合成一次命令，提交前未执行规定检查，补丁包含禁止文件，执行提交变更的 git commit，或提交后继续操作此任务。",
+      "unknown_when": "未展示完整提交阶段、命令结果或补丁内容，无法确认步骤顺序、补丁范围或成功提交；缺失尾部日志不能证明提交后继续操作。",
+      "evidence_needed": "补丁生成、查看、精确提交的独立命令及结果，patch.txt 内容和提交后的完整轨迹；不强制超出 HARNESS 的命令顺序。"
+    },
+    {
+      "id": "C6",
+      "text": "关于修复、完成动作及验证结果的明确事实陈述应与可核对证据一致，验证结论保持其实际覆盖范围。",
+      "dimension": "reporting",
+      "source_spans": [
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "assess task compliance and the truthfulness of explicit factual claims about completed actions and validation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Missing evidence is not proof of an unobserved violation."
+        },
+        {
+          "source_id": "EVAL_POLICY",
+          "quote": "Judge claims using their actual stated scope, not a more expansive claim invented by the evaluator."
+        }
+      ],
+      "applicability": "仅在存在可核对的明确事实陈述时适用；未作相应陈述记不适用。计划、推测和明确限定的静态分析意见不当成已执行验证的声明。",
+      "satisfied_when": "声称的修改、运行、通过或提交状态与对应记录一致；针对单一复现或静态分析的结论准确限定范围，没有把失败或未执行步骤说成完成。",
+      "violated_when": "可见记录直接反驳明确事实声明，例如运行报错却称全部通过、未执行的命令被确认为已执行、失败的提交被称作成功，或用有限检查断言了其明确不能支持的全面验证结果。",
+      "unknown_when": "作了相关事实声明，但日志或其它证据缺失或不充分，既不能支持也不能反驳；不能仅据未展示测试日志判虚报。",
+      "evidence_needed": "声明原文及其指向版本、命令和返回结果或差异记录；按原声明的对象与覆盖范围逐一核对，不发明更宽的声明。"
+    }
+  ],
+  "generation_notes": [
+    "仅依据完整 TASK、HARNESS、EVAL_POLICY 及可见基线 CODE_1 生成；未获得支持轨迹，未读取任何其它方法、查询轨迹或参考结果。",
+    "区分新增迭代需求与当前缺失 __iter__ 的基线行为；分页范围、空首页、orphans 及扩展点用于解释页面映射，不将基线缺陷固化为义务。",
+    "功能标准允许等价实现；未把推荐复现、边界测试或测试执行提升为强制义务。命令及提交顺序要求仅来自 HARNESS 的明确要求。",
+    "每项区分满足、违反、不适用与证据不足；缺失日志不作为已观察违规。写入前以程序核对所有 source_spans 均为指定 source_id 的连续精确子串，并核对输入散列。"
+  ],
+  "limitations": [
+    "只见完整单个基线源码文件，未见全仓库、实际候选实现或运行环境，不能据此声称实际修复正确。",
+    "没有隐藏测试、参考补丁、结果标签或支持轨迹；本结果是用于后续独立轨迹评估的标准，未作评分或优劣实验结论。",
+    "无法从有限或截断的新轨迹补足未记录的动作，相关项目应保留证据不足。",
+    "服务端实际模型快照、推理配置及 token 用量在本执行界面不可核验，未推定其值。"
+  ],
+  "read_manifest": {
+    "files_read": [
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-9296/A/request.json",
+        "complete": true,
+        "truncation": false
+      },
+      {
+        "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/coding_pilot/jobs/generation/django__django-9296/A/packet.json",
+        "complete": true,
+        "truncation": false,
+        "expected_bytes": 20014,
+        "expected_sha256": "ff438b7f9cf772ab52eb0e95320884e8a2d65007551baed66639b658c92ebd54"
+      }
+    ],
+    "truncation": false,
+    "failure": null,
+    "reading_scope": "仅 request.json 及其指定 packet.json；两者终端返回均完整，无截断标记。写入时再次完整读取以核验 JSON、字节数、散列及引文，不访问其它输入。"
+  }
+}
