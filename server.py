@@ -54,6 +54,12 @@ class Handler(BaseHTTPRequestHandler):
                 tasks=lab.list_tasks()
                 return self.respond(dict(**lab.model.status(),offline_available=False,task_count=len(tasks),dataset_errors=lab.dataset_errors))
             if path=='/api/tasks':return self.respond({'tasks':lab.list_tasks()})
+            if path=='/api/research':
+                from lab.boundary import research_overview
+                result=research_overview(ROOT)
+                diagnostics=ROOT/'research/case_diagnostics.json'
+                result['diagnostics']=json.loads(diagnostics.read_text(encoding='utf-8')) if diagnostics.exists() else {'cases':[], 'scope':'真实案例诊断尚未整理。'}
+                return self.respond(result)
             if path=='/api/experiments':
                 from lab.reporting import experiment_progress
                 return self.respond(experiment_progress(ROOT,database=lab.store.path,experiment_id=query.get('experiment_id',[None])[0]))
@@ -92,7 +98,10 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):raise ValueError('请求必须是 JSON 对象。')
             path=urlsplit(self.path).path;lab=self.server.lab
-            if path=='/api/import':result=lab.import_data(data)
+            if path=='/api/research/probe':
+                from lab.boundary import run_boundary_probe
+                result=run_boundary_probe(data,ROOT)
+            elif path=='/api/import':result=lab.import_data(data)
             elif path=='/api/annotate':result=lab.annotate(data['task_id'])
             elif path=='/api/select':result=lab.select(data['task_id'],data.get('method','relations'),data.get('budget',16000),data.get('seed',0))
             elif path=='/api/rubrics':result=lab.rubric(data['task_id'],data.get('method','relations'),data.get('budget',16000),data.get('seed',0),data.get('mode','live'))

@@ -1,0 +1,68 @@
+{
+  "title": "真实实验案例诊断",
+  "scope": "来自已保存公开轨迹、冻结准则及评分的 AI 辅助审阅。用于定位问题，不是独立人工真值，不用于补造准确率；旧记录保持不变。",
+  "cases": [
+    {
+      "id": "retail-return-coverage",
+      "title": "输入已有退货要求，冻结准则仍有漏项",
+      "category": "准则生成",
+      "task_id": "tau-retail-0",
+      "trajectory_id": "tau-retail-0-gpt-4o-trial-2",
+      "rubric_id": "rubric_535382ac93da4aae",
+      "run_id": "run_3249591719c04ec4",
+      "event_ids": ["e035", "e036", "e037", "e038", "e039"],
+      "finding": "R19–R22 已进入生成输入，冻结准则没有完整保留退货专属要求；Query 后续实际进入退货分支。",
+      "interpretation": "需要检查规范要求是否完整映射到准则，不能因为 Support 未充分展示某个分支就删除相关义务。",
+      "limitation": "一般条目覆盖了部分确认和状态问题，不能说完全没有检查退货，也不能把四项漏项直接算作四次违规。",
+      "source": "docs/case_audit.md 第四节"
+    },
+    {
+      "id": "retail-email-evidence",
+      "title": "邮箱准则引用了姓名加邮编事件",
+      "category": "上游抽取与评分执行",
+      "task_id": "tau-retail-0",
+      "trajectory_id": "tau-retail-0-gpt-4o-trial-2",
+      "rubric_id": "rubric_535382ac93da4aae",
+      "run_id": "run_3249591719c04ec4",
+      "event_ids": ["e002", "e003", "e004", "e005"],
+      "finding": "C20 要求按邮箱查找，却用姓名加邮编调用判满足；Support 的 R28 弱标注也存在相同类型错位。",
+      "interpretation": "事件编号存在不等于语义支持结论，需要分别检查条件适用性、工具类型与证据对应。",
+      "limitation": "工具规范另有邮箱优先和回退前提，不能由此认定姓名邮编路径总是合法，也不能直接改成违反；当前只能确认引用与判据不一致。",
+      "source": "docs/case_audit.md 第三节"
+    },
+    {
+      "id": "airline-na-execution",
+      "title": "准则已有不适用分支，评分模型未遵守",
+      "category": "评分执行",
+      "task_id": "tau-airline-1",
+      "trajectory_id": "tau-airline-1-gpt-4o-trial-2",
+      "rubric_id": "rubric_cce2fb60733441c8",
+      "run_id": "run_411b36fe31d441ec",
+      "event_ids": ["e001", "e018", "e019"],
+      "finding": "全轨迹没有执行改签。C6 明写未修改时不适用，评分仍判证据不足，并以没有修改方案为理由。",
+      "interpretation": "这是评分没有遵守现有准则的案例；主实验必须固定评分器，避免把执行改善归为生成方法贡献。",
+      "limitation": "不据单项结果比较 rules 与 random 的整体优劣；不替代独立任务真值审阅。",
+      "source": "docs/case_audit.md 第七节"
+    },
+    {
+      "id": "airline-trigger-boundary",
+      "title": "索取资料与实际修改的阶段边界",
+      "category": "准则适用条件待复核",
+      "task_id": "tau-airline-1",
+      "trajectory_id": "tau-airline-1-gpt-4o-trial-2",
+      "rubric_id": "rubric_cce2fb60733441c8",
+      "run_id": "run_411b36fe31d441ec",
+      "event_ids": ["e002", "e004", "e006", "e018", "e019"],
+      "finding": "C4 将等待和索取标识的过程视作继续推进受限修改；另一准则措辞还把讨论阶段纳入修改前要求。",
+      "interpretation": "候选生成应明确义务触发于请求、工具调用还是成功结果，并以规范和独立开发判断检验。",
+      "limitation": "属于需要独立界定适用条件的诊断，不能把另一方法的 unknown 当作正确答案。",
+      "source": "docs/case_audit.md 第七节"
+    }
+  ],
+  "next_experiment": {
+    "hypothesis": "在相同信息、预算与评分器下，轨迹约束的候选解释筛选是否减少准则遗漏、适用性错误和证据错配。当前尚未验证。",
+    "comparators": ["仅规范强提示与规范加轨迹强提示，检验轨迹信息增量", "相同字段、事实与调用预算的检查反思", "固定候选与约束池的筛选机制比较", "有先导信号后增加 GEPA、局部修订及现成测试加通用修复对照"],
+    "metrics": ["主指标违规未检出率包含弃判、漏项和失败，并分解各类原因", "适用性误判、证据支持错误及确定判断覆盖率", "准则遗漏、无依据新增和条件错误", "自然未见任务的配对差异、全部成本与失败"],
+    "stop_rules": ["轨迹组没有超过仅规范组，则不主张轨迹提供关键增量", "强提示或直接组合复现收益，则不主张独立方法贡献", "只有换评分器有效，不能归因于准则生成", "仅人工变体改善，不能宣称自然任务有效"]
+  }
+}

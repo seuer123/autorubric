@@ -7,6 +7,7 @@
     selection: null, rubrics: [], rubricId: null, runs: [], runId: null,
     tab: "data", busy: false, loadVersion: 0, newRubrics: new Set(), newRuns: new Set(),
     experiments: null, experimentsLoading: false,
+    research: null, researchLoading: false, probe: null, probeLoading: false,
   };
   const methods = {
     rules: { name: "仅任务规则", description: "不选择支持轨迹，作为仅依赖任务说明与规则的对照。" },
@@ -16,7 +17,7 @@
     relations_no_contrast: { name: "移除正反关系收益", description: "机制消融：保持候选材料一致，仅关闭正反关系的选择收益。" },
     relations_no_alternative: { name: "移除合法替代收益", description: "机制消融：保持候选材料一致，仅关闭合法替代关系的选择收益。" },
     relations_single: { name: "逐条加入轨迹", description: "机制消融：使用相同关系目标，每次只加入单条轨迹。" },
-    relations: { name: "要求关系选择", description: "兼顾要求覆盖、正反对照和合法替代关系；关系两端同时被选中才计算关系收益。" },
+    relations: { name: "要求关系选择", description: "历史候选方法：当前目标已被状态／路径阈值覆盖等价复算，不能当作新的关系信息贡献；仍保留用于对照。" },
     prompt: { name: "模型提示选样", description: "共享编译特征和精确子集成本，并允许一次计费的预算反馈；仍失败则保留失败。" },
   };
   const states = {
@@ -189,8 +190,9 @@
   }
   function renderWorkspaceHeading() {
     const experiment = state.tab === "experiments";
-    $("workspace-title").textContent = experiment ? "批量实验与参考复核" : state.task?.title || state.task?.id || "从执行记录，到可检查的评测准则";
-    $("workspace-description").textContent = experiment ? "查看真实批量进展、强模型参考一致性与已记录费用。" : "先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。";
+    const research = state.tab === "research";
+    $("workspace-title").textContent = research ? "方案与诊断" : experiment ? "批量实验与参考复核" : state.task?.title || state.task?.id || "从执行记录，到可检查的评测准则";
+    $("workspace-description").textContent = research ? "从真实记录区分问题来源，在有限候选空间中展示准则生成机制。" : experiment ? "查看真实批量进展、强模型参考一致性与已记录费用。" : "先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。";
   }
   function renderTaskSidebar() {
     renderWorkspaceHeading();
@@ -803,6 +805,212 @@
       $("panel-experiments").removeAttribute("aria-busy");
     }
   }
+  function researchList(values) {
+    const list = node("ul", "research-list");
+    for (const value of values || []) list.append(node("li", "", textValue(value)));
+    return list;
+  }
+  function researchState(value) {
+    const item = states[value];
+    return badge(item?.name || value || "未判断", item?.tone || "neutral");
+  }
+  function researchEvents(row) {
+    const list = node("ol", "research-events");
+    for (const event of row.events || []) {
+      const item = node("li");
+      item.append(node("code", "", event.id), node("span", "", event.text || event.type));
+      list.append(item);
+    }
+    const box = node("div");
+    box.append(node("p", "muted small", row.complete ? "该示例声明日志完整" : "该示例声明日志不完整"), list);
+    return box;
+  }
+  async function openDiagnostic(item) {
+    await loadTask(item.task_id);
+    const run = state.runs.find((value) => value.id === item.run_id);
+    const trajectoryId = item.trajectory_id || run?.trajectory_id;
+    if (trajectoryId && state.task?.trajectories?.some((value) => value.id === trajectoryId)) {
+      state.trajectoryId = trajectoryId;
+      renderTrajectoryList();
+      const trajectory = state.task.trajectories.find((value) => value.id === trajectoryId);
+      renderTimeline(trajectory, $("timeline-container"), $("timeline-header"), item.event_ids || []);
+      openTab("data");
+      const first = $("timeline-container").querySelector(".highlight");
+      (first || $("timeline-header")).scrollIntoView({ block: "center" });
+    } else if (run) {
+      state.runId = run.id; renderEvaluation(); openTab("evaluation");
+    } else if (item.rubric_id && state.rubrics.some((value) => value.id === item.rubric_id)) {
+      state.rubricId = item.rubric_id; renderRubrics(); openTab("rubrics");
+    } else { openTab("data"); }
+  }
+  function renderResearch() {
+    const data = state.research;
+    if (!data) return;
+    const overview = $("research-overview");
+    replace(overview);
+    const conclusion = node("section", "card research-conclusion");
+    conclusion.append(node("h4", "", "本轮能确认的结论"), researchList([
+      "当前关系目标可由状态／路径阈值覆盖等价复算，不能作为新增关系信息的证据。",
+      "七个完成任务没有合法替代候选组，相关消融未改变选集；组件有效性没有得到验证。",
+      "强模型参考不完整，完整一致率和 F1 不可用，不能据此给方法排名。",
+      "下一步验证轨迹能否减少准则的遗漏与条件错误；候选机制尚未证明优于强提示或已有方法组合。",
+    ]));
+    overview.append(conclusion);
+    const diagnostics = data.diagnostics || {};
+    const heading = node("div", "section-heading research-heading");
+    heading.append(node("h3", "", diagnostics.title || "真实实验案例诊断"));
+    overview.append(heading);
+    if (diagnostics.scope) overview.append(node("p", "muted small research-scope-note", diagnostics.scope));
+    const cases = node("div", "research-cases");
+    for (const item of diagnostics.cases || []) {
+      const card = node("article", "card research-case");
+      card.append(badge(item.category || "案例诊断", "query"), node("h4", "", item.title), node("p", "", item.finding), node("p", "muted", item.interpretation));
+      if (item.limitation) card.append(node("p", "research-case-limit", item.limitation));
+      const identifiers = node("div", "research-identifiers");
+      for (const [label, value] of [["任务", item.task_id], ["轨迹", item.trajectory_id], ["准则", item.rubric_id], ["评价", item.run_id], ["事件", (item.event_ids || []).join("、")]]) {
+        if (value) identifiers.append(node("p", "small", `${label}：${value}`));
+      }
+      card.append(details("查看记录编号", identifiers));
+      if (item.task_id) card.append(button("打开原始记录", "secondary small", () => action("正在回放案例关联的原始记录…", () => openDiagnostic(item))));
+      cases.append(card);
+    }
+    overview.append(cases.childElementCount ? cases : empty("暂无案例记录", "本地案例诊断文件尚未提供。"));
+    const prototype = data.prototype;
+    if (!prototype) return;
+    $("research-prototype").hidden = false;
+    $("prototype-title").textContent = prototype.title;
+    $("prototype-description").textContent = prototype.description;
+    $("prototype-notice").textContent = prototype.notice;
+    $("prototype-policy").textContent = prototype.policy;
+    $("prototype-scope").textContent = prototype.scope;
+    $("probe-budget").max = prototype.supports.length;
+    $("probe-budget").value = prototype.default_budget;
+    const supportBox = $("probe-supports");
+    replace(supportBox, node("legend", "", "生成用 Support · 人工开发标签"));
+    for (const row of prototype.supports) {
+      const card = node("div", "research-support");
+      const label = node("label", "research-support-label");
+      const check = node("input");
+      check.type = "checkbox"; check.value = row.id; check.name = "probe-support";
+      check.addEventListener("change", invalidateProbe);
+      label.append(check, node("strong", "", `${row.id} · ${row.title}`));
+      card.append(label, details("展开事件与开发标签", researchEvents(row)));
+      const expanded = card.querySelector("details");
+      expanded.append(node("p", "small", `人工开发标签：${states[row.expected]?.name || row.expected}`), node("p", "muted small", row.label_source));
+      supportBox.append(card);
+    }
+    const grammar = node("div", "research-grammar");
+    for (const item of prototype.grammar || []) grammar.append(node("p", "small", `${item.title}：${item.values.join(" / ")}`));
+    const grammarDetails = details(`有限候选空间与实现边界 · ${prototype.candidate_count} 个候选`, (() => {
+      const box = node("div"); box.append(grammar, researchList(prototype.limitations)); return box;
+    })());
+    grammarDetails.id = "prototype-grammar";
+    if ($("prototype-grammar")) $("prototype-grammar").replaceWith(grammarDetails); else supportBox.after(grammarDetails);
+    const next = $("research-next"); replace(next);
+    const plan = diagnostics.next_experiment;
+    if (plan) {
+      const box = node("section", "card research-next-card");
+      box.append(node("h4", "", "下一轮如何验证候选方法"));
+      if (plan.hypothesis) box.append(node("p", "", plan.hypothesis));
+      for (const [label, key] of [["公平对照", "comparators"], ["观察指标", "metrics"], ["收缩主张的条件", "stop_rules"]]) {
+        if (plan[key]?.length) box.append(node("h5", "", label), researchList(plan[key]));
+      }
+      next.append(box);
+    }
+    state.probe = null; replace($("probe-result")); $("probe-status").textContent = "选择预算后运行；也可设为 0，观察没有轨迹约束时保留的歧义。";
+    updateProbeControls();
+  }
+  function invalidateProbe() {
+    if (state.probe) {
+      state.probe = null;
+      replace($("probe-result"));
+      $("probe-status").textContent = "选择设置已改变，请重新筛选。旧结果已清除，避免混用不同配置。";
+    }
+    updateProbeControls();
+  }
+  function updateProbeControls() {
+    const manual = $("probe-strategy").value === "manual";
+    $("probe-run").disabled = state.probeLoading || state.researchLoading || !state.research?.prototype;
+    $("probe-strategy").disabled = state.probeLoading;
+    $("probe-budget").disabled = state.probeLoading;
+    for (const check of document.querySelectorAll('input[name="probe-support"]')) check.disabled = state.probeLoading || !manual;
+    $("probe-selection-hint").textContent = manual ? "仅勾选的 Support 进入筛选，未勾选的标签不会用于排除候选。Query 始终独立保留。" : "每步先按候选预测分歧选择 Support，再读取该条人工开发标签。下方勾选标记展示运行后实际选入的轨迹。";
+  }
+  function renderProbe() {
+    const result = state.probe;
+    const box = $("probe-result"); replace(box);
+    if (!result) return;
+    const selection = result.selection, generation = result.generation;
+    if ($("probe-strategy").value === "automatic") {
+      for (const check of document.querySelectorAll('input[name="probe-support"]')) check.checked = selection.selected_ids.includes(check.value);
+    }
+    const summary = node("div", "research-probe-summary");
+    summary.append(badge("人工机制示例", "warning"), badge(`${selection.selected_ids.length} 条 Support`, "support"), badge(`${generation.survivor_ids.length} / ${generation.candidate_count} 个候选保留`, generation.ambiguity ? "warning" : "neutral"), badge("0 次模型调用 · $0"));
+    box.append(summary);
+    const stage1 = node("section", "research-stage");
+    stage1.append(node("h4", "", "1  轨迹如何排除候选解释"));
+    const steps = node("ol", "research-selection-steps");
+    for (const step of selection.steps) {
+      const line = node("li");
+      const counts = Object.entries(step.prediction_counts || {}).map(([key, count]) => `${states[key]?.name || key} ${count}`).join("、");
+      line.append(node("strong", "", `${step.support_id} · ${step.title}`), node("p", "small", `读取标签前的候选判断：${counts}。`), node("p", "small", `读取该条开发标签后，候选由 ${step.remaining_before} 个保留为 ${step.remaining_after} 个。`));
+      steps.append(line);
+    }
+    stage1.append(steps.childElementCount ? steps : node("p", "muted", "未选入 Support，全部候选保留。"));
+    const candidates = node("div", "research-candidates");
+    for (const candidate of generation.candidates) {
+      const content = node("div"); content.append(node("p", "", candidate.text));
+      for (const rejection of candidate.rejections || []) {
+        content.append(node("p", "small", `${rejection.support_id}：候选判为${states[rejection.predicted]?.name || rejection.predicted}，人工开发标签为${states[rejection.expected]?.name || rejection.expected}。${rejection.reason || ""}`), node("p", "muted small", `依据事件：${(rejection.evidence || []).join("、") || "无可引用事件"}`));
+      }
+      candidates.append(details(`${candidate.id} · ${candidate.retained ? "保留" : "排除"}`, content));
+    }
+    stage1.append(details("查看全部候选与逐项排除依据", candidates)); box.append(stage1);
+    const stage2 = node("section", "research-stage");
+    stage2.append(node("h4", "", "2  冻结生成结果"));
+    const statusText = generation.status === "inconsistent" ? "没有一致候选，当前材料不足以生成有效准则。" : generation.ambiguity ? "仍有多个一致解释。保留歧义，不用 Query 标签挑选答案。" : "当前人工开发样例在预设语法内保留了一个候选。";
+    stage2.append(node("p", "research-frozen-text", generation.rubric_text), node("p", "inline-warning", statusText), details("冻结版本标识", node("p", "research-identifiers small", generation.frozen_digest)));
+    box.append(stage2);
+    const stage3 = node("section", "research-stage"); stage3.append(node("h4", "", "3  在冻结后检查独立 Query"), node("p", "muted small", result.evaluation.notice));
+    const queryList = node("div", "research-query-list");
+    for (const row of result.evaluation.queries) {
+      const card = node("article", "research-query");
+      const title = node("div", "item-head"); title.append(node("strong", "", `${row.id} · ${row.title}`), researchState(row.state)); card.append(title);
+      if (row.ambiguous) card.append(node("p", "small", `保留候选存在分歧：${row.possible_states.map((value) => states[value]?.name || value).join(" / ")}。`));
+      card.append(node("p", "small", `人工示例参考：${states[row.expected]?.name || row.expected}；${row.agreement ? "本次判断与该示例参考一致" : "未形成与该示例参考一致的判断"}。`));
+      if (row.reason) card.append(node("p", "muted small", row.reason));
+      const query = state.research.prototype.queries.find((item) => item.id === row.id);
+      if (query) card.append(details("展开独立轨迹事件", researchEvents(query)));
+      if (row.evidence?.length) card.append(node("p", "muted small", `引用事件：${row.evidence.join("、")}`));
+      queryList.append(card);
+    }
+    stage3.append(queryList); box.append(stage3);
+    box.append(button("导出本次机制示例记录", "secondary", () => {
+      const blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob), link = node("a"); link.href = url; link.download = "autorubric-boundary-fixture.json";
+      document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }));
+  }
+  async function loadResearch() {
+    if (state.researchLoading || state.probeLoading) return;
+    state.researchLoading = true; $("research-refresh").disabled = true;
+    $("panel-research").setAttribute("aria-busy", "true"); updateProbeControls();
+    try { state.research = await api("/api/research"); renderResearch(); }
+    finally { state.researchLoading = false; $("research-refresh").disabled = false; $("panel-research").removeAttribute("aria-busy"); updateProbeControls(); }
+  }
+  async function runProbe() {
+    if (state.probeLoading) return;
+    const budget = Number($("probe-budget").value);
+    const maximum = state.research?.prototype?.supports.length || 0;
+    if (!Number.isInteger(budget) || budget < 0 || budget > maximum) { $("probe-status").textContent = `请输入 0 到 ${maximum} 之间的整数预算。`; return; }
+    const body = { selection_budget: budget };
+    if ($("probe-strategy").value === "manual") body.support_ids = Array.from(document.querySelectorAll('input[name="probe-support"]:checked'), (item) => item.value);
+    state.probeLoading = true; state.probe = null; replace($("probe-result")); updateProbeControls(); $("research-refresh").disabled = true;
+    $("probe-status").textContent = "正在本地筛选候选；没有模型调用…";
+    try { state.probe = await api("/api/research/probe", body); renderProbe(); $("probe-status").textContent = "机制示例已完成。结果仅用于理解筛选流程，不证明研究方法有效。"; }
+    catch (error) { $("probe-status").textContent = error.message; }
+    finally { state.probeLoading = false; updateProbeControls(); $("research-refresh").disabled = false; }
+  }
   function openTab(name, focus = false) {
     state.tab = name;
     renderWorkspaceHeading();
@@ -815,6 +1023,7 @@
     });
     for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.id !== `panel-${name}`;
     if (name === "experiments" && !state.experiments && !state.experimentsLoading) loadExperiments().catch((error) => notice(error.message, "error"));
+    if (name === "research" && !state.research && !state.researchLoading) loadResearch().catch((error) => notice(error.message, "error"));
   }
   function openTrajectory(id) {
     state.trajectoryId = id;
@@ -872,6 +1081,10 @@
   });
   $("experiment-refresh").addEventListener("click", () => loadExperiments().catch((error) => notice(error.message, "error")));
   $("experiment-select").addEventListener("change", () => loadExperiments($("experiment-select").value).catch((error) => notice(error.message, "error")));
+  $("research-refresh").addEventListener("click", () => loadResearch().catch((error) => notice(error.message, "error")));
+  $("probe-run").addEventListener("click", runProbe);
+  $("probe-strategy").addEventListener("change", invalidateProbe);
+  $("probe-budget").addEventListener("input", invalidateProbe);
   $("task-select").addEventListener("change", () => action("正在载入任务与已保存记录…", () => loadTask($("task-select").value)));
   $("refresh-button").addEventListener("click", () => action("正在刷新本地任务与配置状态…", () => loadAll(state.task?.id)));
   for (const id of ["selection-method", "selection-budget", "selection-seed", "generation-mode"]) {
