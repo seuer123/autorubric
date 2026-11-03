@@ -114,14 +114,15 @@ class Handler(BaseHTTPRequestHandler):
 def create_server(port=8765,database=None):
     server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
     server.lab=Lab(ROOT,database)
+    server.lab.model.disabled_reason='本轮仅使用 Codex 已保存的实验记录，模型 API 已禁用。'
     return server
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8765)
-    args=parser.parse_args();load_local_env()
+    args=parser.parse_args()
     httpd=create_server(args.port)
     print('Rubric Lab 已启动：http://127.0.0.1:%s'%args.port,flush=True)
-    print('人工示例可离线演示；公开数据的真实生成与评分需要API配置。按 Ctrl+C 停止。',flush=True)
+    print('本轮为 Codex 记录回放与本地演示模式，不读取密钥，模型 API 已禁用。按 Ctrl+C 停止。',flush=True)
     try:httpd.serve_forever()
     except KeyboardInterrupt:pass
     finally:httpd.server_close()

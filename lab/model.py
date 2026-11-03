@@ -37,6 +37,7 @@ class NoRedirect(HTTPRedirectHandler):
 class ModelClient:
     def __init__(self, store, model_override=None, reasoning_effort='low'):
         self.store = store
+        self.disabled_reason = None
         self.model_override=model_override
         if reasoning_effort not in ('low','medium','high','xhigh','max'):raise ValueError('Unsupported reasoning effort.')
         self.reasoning_effort=reasoning_effort
@@ -52,7 +53,7 @@ class ModelClient:
         parsed = urlsplit(base)
         valid_url = base == 'https://api.openai.com/v1'
         model = self.model_override or os.getenv('RUBRIC_MODEL', DEFAULT_MODEL)
-        key = os.getenv('OPENAI_API_KEY') or os.getenv('RUBRIC_API_KEY', '')
+        key = '' if self.disabled_reason else (os.getenv('OPENAI_API_KEY') or os.getenv('RUBRIC_API_KEY', ''))
         limit = min(number('RUBRIC_BUDGET_USD', '40'), MAX_PROJECT_USD)
         rates = VERIFIED_RATES.get(model, (0,0))
         rate_in,rate_out = rates
@@ -62,11 +63,14 @@ class ModelClient:
     def status(self):
         c = self.config()
         return dict(live_configured=c['ready'], base_url=c['base'], model=c['model'], budget_usd=c['limit'], spent_usd=self.store.spent(),
+                    api_disabled=bool(self.disabled_reason), api_disabled_reason=self.disabled_reason,
                     remaining_usd=max(0,c['limit']-self.store.spent()),
                     fixture_notice='人工示例仅用于验证软件流程，不代表真实模型效果。',
                     price_note='按核对过的标准单价保守计费；未知费用保留预留额。40美元上限另留1美元余量，不统计外部程序的调用。')
 
     def complete(self, system, data, phase, task_id, max_output=12000, repeat_id=0, output_schema=None):
+        if self.disabled_reason:
+            raise ValueError(self.disabled_reason)
         c = self.config()
         if not c['ready']:
             raise ValueError('请在本地 .env.local 配置 OPENAI_API_KEY。模型和单价需通过核对，累计预算不超过40美元。')
