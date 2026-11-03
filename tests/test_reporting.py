@@ -202,6 +202,139 @@ class ReportingTests(unittest.TestCase):
         self.assertTrue(responses[0]["read_only"])
         self.assertEqual(responses[0]["inventory"]["public_task_count"], 12)
 
+    def silver_packet(self, name="reference-test", *, test=False, complete=True):
+        from lab.reporting import _digest
+        self.plan["source_digests"] = {"task-0": "frozen-source"}
+        if test:
+            self.plan.update(split="test", freeze_digest="main-freeze")
+        self.save_manifest("experiment-new", self.manifest)
+        packet = self.root / "var/model_reference" / name
+        packet.mkdir(parents=True)
+        plan = {"kind": "model_reference_plan", "model": "gpt-6-astra", "split": self.plan["split"],
+                "primary_repeat": 0, "requirements_per_task": 5,
+                "main_freeze_digest": self.plan.get("freeze_digest"),
+                "tasks": [{"task_id": "task-0", "source_digest": "frozen-source", "queries": [
+                    {"trajectory_id": "q1"}, {"trajectory_id": "q2"}]}]}
+        plan["plan_digest"] = _digest(plan)
+        (packet / "plan.json").write_text(json.dumps(plan))
+        if not complete:
+            return packet
+        groups = [{"group_id": "experiment-new:" + method + ":r0", "method": method, "repeat_id": 0}
+                  for method in self.plan["methods"]]
+        scope = {"plan_digest": plan["plan_digest"], "expected_groups": groups, "candidates": []}
+        scope["scope_digest"] = _digest(scope)
+        (packet / "candidates_frozen.json").write_text(json.dumps(scope))
+        (packet / "reference_for_metrics.json").write_text(json.dumps({"kind": "model_reference", "model": "gpt-6-astra",
+            "primary_repeat": 0, "plan_digest": plan["plan_digest"], "expected_groups": groups}))
+        report = {"available": True, "kind": "model_reference", "model": "gpt-6-astra", "human_accuracy": None,
+                  "primary_repeat": 0, "scope": {"task_count": 1, "query_count": 2, "requirement_count": 5, "fixed_denominator": 10},
+                  "repeat_check": {"planned_cells": 10, "valid_repeat1_cells": 10, "primary_unique_execution_count": 2,
+                                   "repeat1_unique_execution_count": 2, "reused_primary_execution_count": 0},
+                  "reference_costs": {"identified_reference_cost_usd": 0.8},
+                  "groups": [{**group, "fixed_denominator": 10, "task_macro_four_state_agreement": 0.6,
+                              "task_macro_observable_f1": 0.7, "pooled_four_state_agreement": {"numerator": 6, "denominator": 10, "rate": 0.6},
+                              "per_task": [{"task_id": "task-0", "errors": {"reference_not_fully_mapped": 2, "failed_run": 1, "state_disagreement": 1}}]}
+                             for group in groups]}
+        (packet / "report.json").write_text(json.dumps(report))
+        return packet
+
+    def test_shards_hidden_only_when_master_is_present_and_progress_timing_explained(self):
+        self.manifest["parallel_protocol"] = "parallel-task-shards-v1"
+        self.save_manifest("experiment-new", self.manifest)
+        child = copy.deepcopy(self.manifest)
+        child["plan"].update(experiment_id="child", group_experiment_id="experiment-new")
+        child["started_at"] = "2099-01-01"
+        self.save_manifest("child", child)
+        result = self.report()
+        self.assertEqual([e["experiment_id"] for e in result["experiments"]], ["experiment-new"])
+        self.assertEqual(result["selected"]["counts"]["completed"], 1)
+        self.assertEqual(result["selected"]["hidden_child_experiment_ids"], ["child"])
+        self.assertIn("结束后", result["selected"]["progress_update_note"])
+        (self.root / "experiments/experiment-new/manifest.json").unlink()
+        result = self.report()
+        self.assertEqual(result["selected_experiment_id"], "child")
+        self.assertEqual(result["selected"]["counts"]["completed"], 1)
+
+    def test_bound_silver_report_is_separate_from_human_accuracy_and_method_costs(self):
+        self.silver_packet()
+        result = self.report()
+        reference = result["selected"]["silver_reference"]
+        self.assertTrue(reference["available"])
+        self.assertIsNone(reference["human_accuracy"])
+        self.assertEqual(reference["binding"], "frozen_candidate_groups")
+        self.assertEqual(reference["groups"][0]["fixed_denominator"], 10)
+        self.assertEqual(reference["groups"][0]["error_counts"]["reference_not_fully_mapped"], 2)
+        self.assertEqual(reference["reference_costs"]["identified_reference_cost_usd"], 0.8)
+        self.assertEqual(result["project_ledger"]["amount_usd"], 6.25)
+        self.assertFalse(result["research_metrics_available"])
+
+    def test_test_reference_pending_report_does_not_manufacture_zero(self):
+        self.silver_packet(test=True, complete=False)
+        reference = self.report()["selected"]["silver_reference"]
+        self.assertEqual(reference["status"], "pending")
+        self.assertEqual(reference["scope"]["fixed_denominator"], 10)
+        self.assertFalse(reference["available"])
+        self.assertNotIn("groups", reference)
+
+    def test_dev_packet_is_not_bound_by_task_overlap_without_candidate_groups(self):
+        self.silver_packet(complete=False)
+        self.assertEqual(self.report()["selected"]["silver_reference"]["status"], "not_registered")
+
+    def test_other_main_experiment_does_not_reuse_dev_reference(self):
+        self.silver_packet()
+        other = copy.deepcopy(self.manifest)
+        other["plan"]["experiment_id"] = "other-main"
+        other["started_at"] = "2099-01-01"
+        self.save_manifest("other-main", other)
+        self.assertEqual(self.report()["selected"]["silver_reference"]["status"], "not_registered")
+
+    def test_different_freeze_or_source_cannot_reuse_reference(self):
+        self.silver_packet(test=True)
+        self.plan["freeze_digest"] = "other-freeze"
+        self.save_manifest("experiment-new", self.manifest)
+        self.assertFalse(self.report()["selected"]["silver_reference"]["available"])
+        self.plan["freeze_digest"] = "main-freeze"
+        self.plan["source_digests"]["task-0"] = "other-source"
+        self.save_manifest("experiment-new", self.manifest)
+        self.assertFalse(self.report()["selected"]["silver_reference"]["available"])
+
+    def test_report_cannot_drop_method_or_change_fixed_denominator(self):
+        packet = self.silver_packet()
+        path = packet / "report.json"
+        original = json.loads(path.read_text())
+        for mutate in (lambda r: r["groups"].pop(), lambda r: r["scope"].update(fixed_denominator=9)):
+            report = copy.deepcopy(original)
+            mutate(report)
+            path.write_text(json.dumps(report))
+            view = self.report()["selected"]["silver_reference"]
+            self.assertFalse(view["available"])
+            self.assertEqual(view["status"], "binding_invalid")
+            self.assertNotIn("groups", view)
+
+    def test_missing_primary_report_stays_unavailable(self):
+        packet = self.silver_packet()
+        path = packet / "report.json"
+        report = json.loads(path.read_text())
+        report.update(available=False, groups=[], reason="primary_repeat0_incomplete_or_invalid")
+        path.write_text(json.dumps(report))
+        view = self.report()["selected"]["silver_reference"]
+        self.assertEqual(view["status"], "unavailable")
+        self.assertFalse(view["available"])
+
+    def test_multiple_bound_reference_versions_not_cherry_picked_or_merged(self):
+        self.silver_packet("reference-a")
+        self.silver_packet("reference-b")
+        view = self.report()["selected"]["silver_reference"]
+        self.assertEqual(view["status"], "ambiguous")
+        self.assertFalse(view["available"])
+
+    def test_silver_report_route_reads_no_model_requests_and_writes_nothing(self):
+        self.silver_packet()
+        before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.rglob("*") if p.is_file()}
+        with patch("socket.socket", side_effect=AssertionError("No network")):
+            self.assertTrue(self.report()["selected"]["silver_reference"]["available"])
+        self.assertEqual(before, {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.rglob("*") if p.is_file()})
+
 
 if __name__ == "__main__":
     unittest.main()

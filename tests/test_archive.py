@@ -170,8 +170,50 @@ class ArchiveTests(unittest.TestCase):
         snapshot = archive.build_snapshot(self.root, created_at=WHEN)
         self.assertEqual(len(snapshot["silver_reference_objects"]), 1)
         self.assertEqual(len(snapshot["provider_io"]["responses"]), 1)
-        self.assertFalse(snapshot["silver_reference_metadata"]["separate_files_included"])
+        self.assertTrue(snapshot["silver_reference_metadata"]["separate_files_included"])
         self.assertEqual(snapshot["silver_reference_metadata"]["kind"], "model_generated_silver_not_human")
+
+    def reference_package(self):
+        base = self.root / "var/model_reference/mock-silver"
+        (base / "labels").mkdir(parents=True)
+        (base / "plan.json").write_text(json.dumps({"kind": "model_reference_plan", "model": "mock-strong",
+            "tasks": [{"task_id": "public-1"}], "scope": "mock scope", "plan_digest": "mock-plan"}, indent=2) + "\n")
+        (base / "labels/one.json").write_text(json.dumps({"kind": "model_reference", "status": "complete",
+            "reference_labels": [{"state": "unknown"}]}))
+        (base / "README.md").write_text("Mock silver package; not human reference.\n")
+        (base / ".env.local").write_text("API_KEY=" + self.fake_secret)
+        return base
+
+    def test_full_silver_packages_preserve_bytes_hashes_and_stay_isolated(self):
+        base = self.reference_package()
+        result = archive.export_archive(self.root, created_at=WHEN)
+        snapshot, raw = self.unpack(result)
+        packages = snapshot["silver_reference_packages"]
+        self.assertEqual(len(packages), 1)
+        self.assertEqual(packages[0]["summary"]["file_count"], 3)
+        self.assertEqual(packages[0]["summary"]["record_status_counts"], {"complete": 1})
+        for entry in packages[0]["files"]:
+            original = (self.root / entry["file"]["path"]).read_bytes()
+            self.assertEqual(entry["content_utf8"].encode(), original)
+            self.assertEqual(entry["file"]["sha256"], hashlib.sha256(original).hexdigest())
+        self.assertEqual(snapshot["silver_reference_metadata"]["excluded_env_files"], 1)
+        self.assertEqual(result["silver_reference_file_count"], 3)
+        self.assertNotIn(self.fake_secret.encode(), raw)
+        self.assertNotIn("reference_labels", json.dumps(snapshot["source_inputs"]))
+        self.assertNotIn("reference_labels", json.dumps(snapshot["processed_research"]))
+
+    def test_secret_or_hidden_truth_in_silver_package_refuses(self):
+        base = self.reference_package()
+        for value in ({"api_key": "non-prefix-secret-marker"}, {"expected_actions": ["hidden"]}, {"kind": "human_reference"}):
+            (base / "labels/one.json").write_text(json.dumps(value))
+            with self.assertRaises(archive.ArchiveError):
+                archive.build_snapshot(self.root, created_at=WHEN)
+
+    def test_partial_silver_write_refuses_until_complete(self):
+        base = self.reference_package()
+        (base / "labels/pending.json.tmp").write_text("{")
+        with self.assertRaises(archive.ArchiveError):
+            archive.build_snapshot(self.root, created_at=WHEN)
 
 
 if __name__ == "__main__":

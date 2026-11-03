@@ -20,6 +20,116 @@ def _read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def _sealed(value, field):
+    return isinstance(value, dict) and value.get(field) == _digest({k: v for k, v in value.items() if k != field})
+
+
+def _silver_reference(root, manifest):
+    """Display saved reference reports only after exact experiment binding.
+
+    A test freeze may identify an unfinished reference packet. A completed
+    report additionally needs frozen candidate group ids; task overlap alone
+    never binds a development report to a later experiment.
+    """
+    main = manifest["plan"]
+    eid = main.get("group_experiment_id") or main.get("experiment_id")
+    expected = {f"{eid}:{method}:r{main.get('repeat_id', 0)}" for method in main.get("methods", [])}
+    base = (root / "var/model_reference").resolve()
+    matches = []
+    default = {"available": False, "status": "not_registered", "kind": "model_reference", "human_accuracy": None,
+               "message": "尚无与本实验严格绑定的强模型银标准报告；不使用其他开发版本的结果。"}
+    if not base.exists():
+        return default
+    for plan_path in sorted(base.glob("*/plan.json")):
+        if plan_path.resolve().parent.parent != base:
+            continue
+        packet = plan_path.parent
+        view = None
+        try:
+            plan = _read_json(plan_path)
+            if (not _sealed(plan, "plan_digest") or plan.get("split") != main.get("split")
+                    or plan.get("kind") != "model_reference_plan" or plan.get("primary_repeat") != 0
+                    or not isinstance(plan.get("requirements_per_task"), int) or plan["requirements_per_task"] < 1):
+                continue
+            plan_tasks = plan.get("tasks", [])
+            if {t["task_id"] for t in plan_tasks} != set(main.get("task_ids", [])):
+                continue
+            if any(not t.get("source_digest") or t.get("source_digest") != main.get("source_digests", {}).get(t["task_id"])
+                   or not {q["trajectory_id"] for q in t["queries"]} <= set(main.get("query_ids", {}).get(t["task_id"], []))
+                   for t in plan_tasks):
+                continue
+            freeze_bound = (bool(main.get("freeze_digest")) and plan.get("main_freeze_digest") == main["freeze_digest"])
+            if main.get("split") == "test" and not freeze_bound:
+                continue
+            scope = None
+            scope_path = packet / "candidates_frozen.json"
+            if scope_path.exists() and scope_path.resolve().parent == packet.resolve():
+                scope = _read_json(scope_path)
+            group_bound = (scope is not None and _sealed(scope, "scope_digest")
+                           and scope.get("plan_digest") == plan["plan_digest"]
+                           and expected <= {g["group_id"] for g in scope.get("expected_groups", [])})
+            if not group_bound and not (freeze_bound and scope is None):
+                continue
+            view = {"available": False, "status": "pending", "kind": "model_reference", "human_accuracy": None,
+                    "packet_id": packet.name, "model": plan.get("model"), "primary_repeat": plan.get("primary_repeat"),
+                    "plan_digest": plan["plan_digest"], "main_freeze_digest": plan.get("main_freeze_digest"),
+                    "binding": "frozen_candidate_groups" if group_bound else "main_freeze_pending_candidates",
+                    "scope": {"task_count": len(plan_tasks), "requirement_count": len(plan_tasks) * plan.get("requirements_per_task", 0),
+                              "query_count": sum(len(t["queries"]) for t in plan_tasks),
+                              "fixed_denominator": sum(len(t["queries"]) for t in plan_tasks) * plan.get("requirements_per_task", 0)},
+                    "message": "银标准流程已登记，报告待完成；缺失结果不显示为 0。"}
+            report_path, reference_path = packet / "report.json", packet / "reference_for_metrics.json"
+            if report_path.exists() and group_bound:
+                if (report_path.resolve().parent != packet.resolve() or not reference_path.exists()
+                        or reference_path.resolve().parent != packet.resolve()):
+                    raise ValueError("Unbound reference report")
+                report, reference = _read_json(report_path), _read_json(reference_path)
+                if (reference.get("plan_digest") != plan["plan_digest"] or reference.get("kind") != "model_reference"
+                        or reference.get("model") != plan.get("model") or reference.get("primary_repeat") != 0
+                        or report.get("kind") != "model_reference" or report.get("model") != plan.get("model")
+                        or report.get("primary_repeat") != 0 or report.get("human_accuracy") is not None
+                        or reference.get("expected_groups") != scope.get("expected_groups")):
+                    raise ValueError("Reference report identity mismatch")
+                groups = [g for g in report.get("groups", []) if g.get("group_id") in expected]
+                if report.get("available") and (len(groups) != len(expected) or {g["group_id"] for g in groups} != expected):
+                    raise ValueError("Reference report omitted a frozen group")
+                if report.get("available") and (any(report.get("scope", {}).get(k) != v for k, v in view["scope"].items())
+                        or any(g.get("fixed_denominator") != view["scope"]["fixed_denominator"]
+                               or g.get("group_id") != f"{eid}:{g.get('method')}:r{g.get('repeat_id')}" for g in groups)):
+                    raise ValueError("Reference report denominator or method scope mismatch")
+                summaries = []
+                for group in groups:
+                    errors = {}
+                    for task in group.get("per_task", []):
+                        for key, count in task.get("errors", {}).items():
+                            errors[key] = errors.get(key, 0) + count
+                    summaries.append({key: group.get(key) for key in ("group_id", "method", "repeat_id", "fixed_denominator",
+                                      "task_macro_four_state_agreement", "task_macro_observable_f1", "pooled_four_state_agreement")}
+                                     | {"error_counts": errors})
+                view.update(available=report.get("available") is True, status="complete" if report.get("available") else "unavailable",
+                            message="以下为保存的强模型参考一致性，不是人工准确率或方法有效性结论。" if report.get("available") else "已保存报告，但参考标签不完整或非法；一致性暂不可用。",
+                            groups=summaries, repeat_check=report.get("repeat_check"), reference_costs=report.get("reference_costs"),
+                            report_reason=report.get("reason"), report_updated_at=datetime.fromtimestamp(report_path.stat().st_mtime, timezone.utc).isoformat(),
+                            raw_report={**report, "groups": groups})
+                if report.get("scope"):
+                    view["scope"] = report["scope"]
+            matches.append(view)
+        except (ValueError, TypeError, KeyError, AttributeError, OSError):
+            # An unreadable packet is never used as a fallback for another
+            # revision. An already-bound packet can explain its missing view.
+            if view is not None:
+                matches.append({**view, "available": False, "status": "binding_invalid",
+                                "message": "银标准文件的实验绑定未通过检查，暂不展示指标。"})
+    if len(matches) > 1:
+        return {**default, "status": "ambiguous", "packet_ids": [v["packet_id"] for v in matches],
+                "message": "存在多个绑定本实验的银标准版本；未选择或合并其中的结果。"}
+    return matches[0] if matches else default
+
+
 def _database_snapshot(path, notices):
     result = {"task": {}, "rubric": {}, "run": {}}
     ledger = {"available": False, "amount_usd": None, "call_count": None, "statuses": {}}
@@ -163,7 +273,7 @@ def _experiment_view(manifest, directory_id, updated_at, tasks, objects, fixture
             pre_status = task_result.get("preprocessing", {}).get("status")
             generation_status = group.get("generation", {}).get("status")
             rubric = objects["rubric"].get(group.get("rubric_id"))
-            expected_experiment = plan.get("experiment_id", directory_id)
+            expected_experiment = plan.get("group_experiment_id") or plan.get("experiment_id", directory_id)
             if rubric and (rubric.get("task_id") != tid or rubric.get("mode") == "fixture" or rubric.get("simulated") is True
                            or rubric.get("experiment_id") not in (None, expected_experiment)
                            or rubric.get("method") not in (None, method)):
@@ -227,8 +337,10 @@ def _experiment_view(manifest, directory_id, updated_at, tasks, objects, fixture
             "budget_ratio": plan.get("budget_ratio"), "budget_scope": plan.get("budget_scope"),
             "selection_config_status": plan.get("selection_config_status", "unrecorded"),
             "exploratory": bool(plan.get("exploratory")), "formal_effectiveness_verified": False,
-            "reference_status": "independent_human_reference_not_verified_on_this_page",
-            "reference_note": "独立人工参考与映射尚未在本页核验；正式效果未验证，不计算准确率或 F1。",
+            "parent_experiment_id": plan.get("group_experiment_id"),
+            "parallel_protocol": manifest.get("parallel_protocol"),
+            "reference_status": "model_reference_report_only_not_human_accuracy",
+            "reference_note": "参考采用强模型银标准，非人工真值；一致性只适用于已登记子集，不能等同于准确率或方法有效性。",
             "rows": rows, "counts": totals, "cost_report": _cost_view(manifest.get("cost_report")),
             "note": "每项完成数表示已保存评分记录，不表示评分正确。不同协议、修订和重复分别展示，不合并研究结论。"}
 
@@ -240,6 +352,7 @@ def experiment_progress(root, database=None, experiment_id=None):
     tasks, inventory, fixture_ids = _public_inventory(root, objects, notices)
     experiments_root = (root / "experiments").resolve()
     experiments = []
+    manifests = {}
     if experiments_root.exists():
         for path in experiments_root.glob("*/manifest.json"):
             if path.resolve().parent.parent != experiments_root:
@@ -252,12 +365,28 @@ def experiment_progress(root, database=None, experiment_id=None):
                 view = _experiment_view(manifest, path.parent.name, updated, tasks, objects, fixture_ids)
                 if view["task_ids"]:
                     experiments.append(view)
+                    manifests[view["experiment_id"]] = manifest
             except (ValueError, TypeError, KeyError, AttributeError, OSError):
                 notices.append("实验 " + path.parent.name + " 的清单暂不可读；未合并或补造其进度。")
+    master_ids = {e["experiment_id"] for e in experiments if not e.get("parent_experiment_id")}
+    hidden_children = {}
+    for experiment in experiments:
+        parent = experiment.get("parent_experiment_id")
+        if parent in master_ids:
+            hidden_children.setdefault(parent, []).append(experiment["experiment_id"])
+    experiments = [e for e in experiments if e.get("parent_experiment_id") not in master_ids]
+    for experiment in experiments:
+        experiment["hidden_child_experiment_ids"] = sorted(hidden_children.get(experiment["experiment_id"], []))
+        if experiment.get("parallel_protocol"):
+            experiment["progress_update_note"] = "显示主清单快照。并发子任务结束后协调器才同步该任务进展；任务执行期间刷新仍可能看到待运行。子清单已隐藏，未与主清单重复计数。"
+        elif experiment.get("parent_experiment_id"):
+            experiment["progress_update_note"] = "主清单暂不可读，暂展示此子任务记录；产物按主实验编号核对，不跨子任务汇总。"
     experiments.sort(key=lambda e: (str(e.get("started_at") or e["updated_at"]), e["experiment_id"]), reverse=True)
     if experiment_id and not any(item["experiment_id"] == experiment_id for item in experiments):
         raise ValueError("未找到指定实验；请刷新实验列表。")
     selected = next((item for item in experiments if item["experiment_id"] == experiment_id), experiments[0] if experiments else None)
+    if selected:
+        selected["silver_reference"] = _silver_reference(root, manifests[selected["experiment_id"]])
     summaries = [{key: item[key] for key in ("experiment_id", "started_at", "updated_at", "status", "split", "protocol_version",
                                              "protocol_hash", "model", "task_ids", "methods", "exploratory", "repeat_id")}
                  for item in experiments]

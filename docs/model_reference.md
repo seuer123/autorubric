@@ -42,7 +42,25 @@ Support、支持弱标注、候选要求、隐藏目标、奖励和参考答案�
 
 完全相同的语义条目集合会规范化排序，并在相同任务与参考要求下只请求一次映射；原编号与方法名不进入缓存键的语义内容。多个方法复用这一结果时保留同一个原始调用编号。相同内容在不同任务或不同参考要求下不能任意复用。
 
-映射阶段冻结参考标签文件摘要与候选集合，之后改标签、换 rubric 或替换主流水线记录会被拒绝。失败生成的组仍保留空候选位置，不能因没有可映射 rubric 而从指标中消失。
+映射阶段冻结参考标签文件摘要与候选集合，恢复同一映射阶段时要求这些内容保持一致。失败生成的组仍保留空候选位置，不能因没有可映射 rubric 而从指标中消失。
+
+当前实现仍有两项完整性限制：计划摘要没有自动锁定参考脚本和银指标模块的代码；候选范围锁定评分编号，报告阶段却未自动核对同编号评分内容是否发生变化。本轮保持核心代码不再修改，并安排以真实参考调用前的提交 `17816fe` 核对代码、在映射前后保存并比较候选完整内容摘要的外围审计。外部核对完成前不得称这两项已验证；未强制防护本身也不等于已经发生实际污染。
+
+独立辅助工具 `scripts/audit_reference_boundary.py` 将上述外围核对变为可重复执行的只读审计，不修改已经冻结的主流程和参考实现。主实验到达终态后、执行 map 之前取一次快照；report 完成后再核验。快照保存 master/已登记 shard manifest、主 freeze、reference plan，以及 manifest 绑定的完整 rubric/run payload，能发现“编号不变、内容被改”的情况。参考脚本与银指标代码按原始字节与 `17816fe` 比较；主 freeze 的代码摘要仍按 `run_pilot.fingerprints` 的 JSON 字符串口径核对，不与裸字节 SHA-256 混比。
+
+```sh
+python3 scripts/audit_reference_boundary.py snapshot \
+  --manifest experiments/pilot_2919c38695cad628/manifest.json \
+  --freeze-file experiments/development_freeze_v1.json \
+  --reference-plan var/model_reference/test-astra-v1/plan.json
+# map 和 report 完成后，替换为上一步返回的实际快照路径：
+python3 scripts/audit_reference_boundary.py verify \
+  --snapshot-file experiments/reference_audits/实际快照文件.json
+```
+
+非终态主任务、尚未尝试完的评测位置、未解决的 shard 执行异常会阻止正式快照；失败但已到终态的组仍保留固定位置。快照和每次 verify 摘要都使用新文件名且拒绝覆盖，位于 `experiments/reference_audits/`。这些命令不调用 API、不加载 `.env`、不写数据库。verify 不一致时退出码为 2；输入无效时为 1，不应继续把该次结果描述为“通过完整性核验”。
+
+这补充了此前的外围校验，并未把补充记录伪装成事前自动锁定。`reference_integrity_v1.json` 是首批参考调用开始后的补充记录；它核对的是首批调用前已有的提交，二者时间必须分别说明。新候选快照同样保留实际创建时间，只覆盖取快照至核验之间的变化；不能证明更早从未发生过修改，也不能证明模型标签正确。当前提供的是审计代码与 mock 验证，真实快照和真实 verify 是否完成以产物文件为准。
 
 ### 5. report：离线计算银标准指标
 

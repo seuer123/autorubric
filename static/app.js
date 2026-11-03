@@ -187,7 +187,13 @@
     }
     if (state.task) $("task-select").value = state.task.id;
   }
+  function renderWorkspaceHeading() {
+    const experiment = state.tab === "experiments";
+    $("workspace-title").textContent = experiment ? "批量实验与参考复核" : state.task?.title || state.task?.id || "从执行记录，到可检查的评测准则";
+    $("workspace-description").textContent = experiment ? "查看真实批量进展、强模型参考一致性与已记录费用。" : "先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。";
+  }
   function renderTaskSidebar() {
+    renderWorkspaceHeading();
     const task = state.task;
     if (!task) {
       replace($("task-meta"));
@@ -206,7 +212,6 @@
     if (provenance.revision) $("source-card").append(node("p", "", `数据版本：${provenance.revision}`));
     const link = linkedSource(provenance.source_url, "查看数据来源 ↗");
     if (link) $("source-card").append(link);
-    $("workspace-title").textContent = task.title || task.id;
   }
   function renderContext() {
     const task = state.task;
@@ -645,6 +650,49 @@
     }
     table.append(body); wrap.append(table); return wrap;
   }
+  function agreement(value) {
+    return value == null || !Number.isFinite(Number(value)) ? "未提供" : `${(Number(value) * 100).toFixed(1)}%`;
+  }
+  function renderSilverReference(reference) {
+    const card = node("section", "card experiment-report-card silver-reference-card");
+    const head = node("div", "card-header");
+    head.append(node("h4", "", "强模型银标准 · 已保存的参考一致性"), badge(reference.available ? "报告已保存" : "待完成／未提供", reference.available ? "query" : "neutral"));
+    card.append(head, node("p", "experiment-table-note", reference.message || "暂无绑定本实验的报告。"));
+    if (reference.packet_id) {
+      const scope = reference.scope || {};
+      const stats = node("div", "metric-grid silver-reference-stats");
+      stats.append(metric("参考模型", reference.model || "未记录", "模型标注，非独立人工真值"),
+        metric("已登记范围", `${reported(scope.task_count)} 任务 / ${reported(scope.query_count)} Query`, `${reported(scope.requirement_count)} 项任务级要求；主标签 repeat ${reference.primary_repeat ?? "未记录"}`),
+        metric("每方法固定分母", reported(scope.fixed_denominator), "只覆盖已登记要求与 Query；不代表全任务准确率"));
+      card.append(stats);
+    }
+    if (reference.available) {
+      const repeat = reference.repeat_check || {};
+      const stability = node("div", "silver-reference-stability");
+      stability.append(node("h5", "", "参考重复稳定性"), node("p", "muted small",
+        `覆盖调整后一致性 ${agreement(repeat.coverage_adjusted_label_match?.rate)}（${reported(repeat.coverage_adjusted_label_match?.numerator)} / ${reported(repeat.planned_cells)}）；实际可比较 ${reported(repeat.valid_repeat1_cells)} 格，缺失 ${reported(repeat.missing_repeat1_cells)} 格，非法 ${reported(repeat.invalid_repeat1_cells)} 格。`),
+        node("p", "muted small", `主调用来源 ${reported(repeat.primary_unique_execution_count)} 次，第二次来源 ${reported(repeat.repeat1_unique_execution_count)} 次；复用主调用 ${reported(repeat.reused_primary_execution_count)} 次。独立执行覆盖 ${agreement(repeat.distinct_execution_coverage?.rate)}；不同调用不等于统计独立。`));
+      card.append(stability);
+      const missingKeys = ["missing_or_ambiguous_candidate_slot", "missing_rubric", "missing_or_ambiguous_mapping", "reference_not_fully_mapped", "invalid_mapping_criterion", "ambiguous_full_mapping"];
+      const runKeys = ["missing_or_ambiguous_run", "failed_run", "invalid_judgments_schema", "missing_or_duplicate_criterion_judgment", "invalid_judgment", "invalid_candidate_schema"];
+      const totalErrors = (row, keys) => keys.reduce((sum, key) => sum + (Number(row.error_counts?.[key]) || 0), 0);
+      const rows = (reference.groups || []).map((row) => [methods[row.method]?.name || row.method,
+        `r${row.repeat_id}`, agreement(row.task_macro_four_state_agreement),
+        `${reported(row.pooled_four_state_agreement?.numerator)} / ${reported(row.fixed_denominator)}`,
+        reported(totalErrors(row, missingKeys)), reported(totalErrors(row, runKeys)), reported(row.error_counts?.state_disagreement || 0)]);
+      card.append(experimentTable(["方法", "重复", "任务等权四态一致性", "一致格 / 固定分母", "准则缺失／映射问题", "评分缺失／非法／失败", "有效状态分歧"], rows, "保存的模型参考一致性及失败原因"),
+        node("p", "experiment-table-note", "前列为任务等权平均，计数列为所有格汇总，权重口径不同。缺项与失败保留分母；不据此生成方法有效性结论。"));
+      const cost = reference.reference_costs || {};
+      card.append(node("p", "experiment-table-note", `参考调用已识别成本 ${reportedMoney(cost.identified_reference_cost_usd)}。它已包含在全库账本中，与主方法成本分开列出，不再相加计费。`));
+      const details = node("details", "silver-reference-details");
+      details.append(node("summary", "", "查看保存报告与逐项失败明细"), node("pre", "", JSON.stringify(reference.raw_report, null, 2)));
+      card.append(details);
+    }
+    if (reference.plan_digest) {
+      card.append(node("p", "experiment-table-note experiment-fingerprint", `参考包 ${reference.packet_id} · ${reference.binding === "frozen_candidate_groups" ? "已匹配主实验方法组" : "按主冻结登记，候选映射待完成"}\n计划摘要 ${reference.plan_digest}${reference.main_freeze_digest ? `\n主冻结 ${reference.main_freeze_digest}` : ""}`));
+    }
+    return card;
+  }
   function renderExperiments() {
     const data = state.experiments;
     if (!data) return;
@@ -680,6 +728,7 @@
       node("p", "muted small", `材料比例 ${experiment.budget_ratio == null ? "未记录" : `${number(experiment.budget_ratio * 100)}%`} · ${experiment.selection_config_status === "fixed_default_not_tuned" ? "固定默认配置，尚未调优" : experiment.selection_config_status} · 清单更新 ${date(experiment.updated_at)}`),
       node("p", "muted small", experiment.note));
     content.append(summary);
+    if (experiment.progress_update_note) content.append(node("p", "inline-warning", experiment.progress_update_note));
     const counts = experiment.counts || {};
     const stats = node("div", "metric-grid experiment-progress-stats");
     stats.append(metric("计划评价单元", reported(counts.planned), "任务 × 方法 × 固定 query 范围"),
@@ -689,9 +738,10 @@
       metric("待运行", reported(counts.pending), "计划中尚无结果的评价单元"),
       metric("评价处理中", reported(counts.running), "只显示清单状态，不推断后台进程存活"));
     content.append(stats);
-    const progressCard = node("section", "card experiment-report-card");
-    const progressHead = node("div", "card-header");
-    progressHead.append(node("h4", "", "逐任务 × 方法进展"), node("span", "muted small", "保存记录数 / 固定 query 分母"));
+    content.append(renderSilverReference(experiment.silver_reference || {}));
+    const progressCard = node("details", "card experiment-report-card experiment-collapsible");
+    const progressHead = node("summary", "experiment-detail-summary");
+    progressHead.append(node("strong", "", "逐任务 × 方法进展"), node("span", "muted small", `${experiment.rows?.length || 0} 组 · 已保存 ${reported(counts.completed)} / ${reported(counts.planned)} · 展开查看明细`));
     progressCard.append(progressHead);
     const labels = { complete: ["记录齐备", "success"], blocked: ["上游阻塞", "warning"], has_failures: ["存在失败", "danger"], record_missing: ["记录待核验", "warning"], running: ["处理中", "query"], pending: ["待运行", "neutral"] };
     const rows = (experiment.rows || []).map((row) => {
@@ -709,9 +759,9 @@
       node("p", "experiment-table-note", "候选关系来自已保存选样快照，属于弱标注统计；未记录显示缺失，不当作 0。不同实验、协议指纹和开发修订不汇总。"));
     content.append(progressCard);
     const costs = experiment.cost_report || {};
-    const costCard = node("section", "card experiment-report-card");
-    const costHead = node("div", "card-header");
-    costHead.append(node("h4", "", "本实验成本口径"), node("span", "muted small", `新增付款估算 ${reportedMoney(costs.incremental_payment_estimate_usd)}`));
+    const costCard = node("details", "card experiment-report-card experiment-collapsible");
+    const costHead = node("summary", "experiment-detail-summary");
+    costHead.append(node("strong", "", "本实验成本明细"), node("span", "muted small", `新增付款估算 ${reportedMoney(costs.incremental_payment_estimate_usd)} · 展开查看分项`));
     costCard.append(costHead, node("p", "experiment-table-note", costs.note || "该实验未保存成本汇总。"));
     if (costs.available && costs.methods?.length) {
       const costRows = costs.methods.map((row) => [row.task_id, methods[row.method]?.name || row.method,
@@ -740,6 +790,7 @@
   }
   function openTab(name, focus = false) {
     state.tab = name;
+    renderWorkspaceHeading();
     document.querySelectorAll(".tab[data-tab]").forEach((tab) => {
       const active = tab.dataset.tab === name;
       tab.classList.toggle("active", active);

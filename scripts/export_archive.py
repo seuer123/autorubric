@@ -8,8 +8,8 @@ Published benchmark names/contact/payment details may be present as synthetic
 source data; their original source provenance is retained, not anonymized anew.
 Model-generated reference calls use reference:<public task id> and are exported
 separately as silver_reference_objects, never as human truth or task inputs.
-Files under var/model_reference are not included: back up that folder separately
-after reviewing its manifests/labels/mappings; do not relabel them as human data.
+Complete UTF-8 packages under var/model_reference are included separately with
+per-file hashes and package summaries. .env files are never read or included.
 """
 
 from __future__ import annotations
@@ -264,6 +264,88 @@ def _read_manifests(root, public_ids):
     return manifests, skipped
 
 
+def _reference_inventory(root):
+    base = root / "var/model_reference"
+    if not base.exists():
+        return [], 0
+    _safe_path(root, base)
+    included, excluded_env = [], 0
+    for path in sorted(base.rglob("*")):
+        relative = path.relative_to(base)
+        # Check names before opening anything, including a disguised symlink.
+        if any(part.lower().startswith(".env") for part in relative.parts):
+            excluded_env += int(not path.is_dir())
+            continue
+        _safe_path(root, path)
+        if path.is_file():
+            if path.suffix == ".tmp":
+                raise ArchiveError("A model-reference temporary file exists; wait for its writer to finish.")
+            included.append(path)
+    return included, excluded_env
+
+
+def _read_reference_file(root, path):
+    _safe_path(root, path)
+    try:
+        before = path.stat()
+        raw = path.read_bytes()
+        after = path.stat()
+        if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+            raise ArchiveError("A model-reference file changed while being read.")
+        text = raw.decode("utf-8")
+        parsed = json.loads(raw) if path.suffix.lower() == ".json" else None
+    except (OSError, UnicodeError, ValueError) as exc:
+        if isinstance(exc, ArchiveError):
+            raise
+        raise ArchiveError("Model-reference package contains an unreadable UTF-8 or malformed JSON file.") from None
+    assert_safe(text)
+    # Silver labels are allowed only in this isolated area; native benchmark
+    # hidden targets/actions are still not part of a model-reference package.
+    for node in _walk(parsed if parsed is not None else text):
+        if isinstance(node, dict) and (HIDDEN_FIELDS - {"reference_labels", "gold_labels"}).intersection(node):
+            raise ArchiveError("Native hidden benchmark metadata found in model-reference package.")
+        if isinstance(node, dict) and node.get("kind") in {"human_reference", "human_reviewed"}:
+            raise ArchiveError("Model-reference package incorrectly declares human reference provenance.")
+    if _fixture(parsed):
+        raise ArchiveError("Fixture content found in a model-reference package.")
+    return {"file": {"path": str(path.relative_to(root)), "sha256": sha256(raw), "bytes": len(raw)},
+            "media_type": "application/json" if parsed is not None else "text/plain",
+            "content_utf8": text}, parsed
+
+
+def _read_reference_packages(root, public_ids):
+    paths, excluded_env = _reference_inventory(root)
+    packages = {}
+    for path in paths:
+        entry, parsed = _read_reference_file(root, path)
+        relative = path.relative_to(root / "var/model_reference")
+        name = relative.parts[0] if len(relative.parts) > 1 else "__root_files__"
+        package = packages.setdefault(name, {"package": name, "files": [], "summary": {
+            "kind": "model_generated_silver_not_human", "package": name, "file_count": 0, "bytes": 0,
+            "record_kind_counts": {}, "record_status_counts": {}, "registered_plan": False}})
+        package["files"].append(entry)
+        summary = package["summary"]
+        summary["file_count"] += 1
+        summary["bytes"] += entry["file"]["bytes"]
+        if isinstance(parsed, dict):
+            for key, target in (("kind", "record_kind_counts"), ("status", "record_status_counts")):
+                if isinstance(parsed.get(key), str):
+                    counts = summary[target]
+                    counts[parsed[key]] = counts.get(parsed[key], 0) + 1
+            if path.name == "plan.json":
+                tasks = parsed.get("tasks", [])
+                ids = [task.get("task_id") for task in tasks] if isinstance(tasks, list) and all(isinstance(task, dict) for task in tasks) else []
+                if not ids or any(not isinstance(tid, str) or tid not in public_ids for tid in ids):
+                    raise ArchiveError("Model-reference plan is not scoped to the exported public tasks.")
+                summary.update(registered_plan=True, task_ids=ids,
+                               model=parsed.get("model"), split=parsed.get("split"),
+                               reference_scope=parsed.get("scope"), plan_digest=parsed.get("plan_digest"),
+                               main_freeze_digest=parsed.get("main_freeze_digest"))
+    for package in packages.values():
+        package["summary"]["file_manifest_sha256"] = sha256(canonical([entry["file"] for entry in package["files"]]))
+    return list(packages.values()), paths, excluded_env
+
+
 def build_snapshot(root, *, created_at=None):
     """Build in memory only; no filesystem write and no database initialization."""
     root = Path(root).resolve()
@@ -273,12 +355,20 @@ def build_snapshot(root, *, created_at=None):
     source, public_ids, skipped_tasks = _read_public_tasks(root)
     objects, ledger, skipped_objects = _read_database(root, public_ids)
     manifests, skipped_manifests = _read_manifests(root, public_ids)
+    reference_packages, reference_paths, excluded_reference_env = _read_reference_packages(root, public_ids)
     # Data/manifests are not in the SQLite transaction: detect concurrent edits.
     for item in source + manifests:
         meta = item["file"]
         _, current = _read_json(root, root / meta["path"])
         if current["sha256"] != meta["sha256"]:
             raise ArchiveError("Inputs changed across the snapshot; retry after workers stop.")
+    for package in reference_packages:
+        for entry in package["files"]:
+            current, _ = _read_reference_file(root, root / entry["file"]["path"])
+            if current["file"]["sha256"] != entry["file"]["sha256"]:
+                raise ArchiveError("A model-reference file changed across the snapshot.")
+    if _reference_inventory(root)[0] != reference_paths:
+        raise ArchiveError("Model-reference package membership changed across the snapshot.")
     counts = dict(Counter(row["kind"] for row in objects))
     snapshot = {
         "archive_schema_version": 1, "created_at_utc": created_at.astimezone(timezone.utc).isoformat(),
@@ -293,10 +383,14 @@ def build_snapshot(root, *, created_at=None):
                         "responses": [row for row in objects if row["research_scope"] == "main_pipeline" and row["kind"] == "response"],
                         "stage": "original request/response JSON as persisted by application, including provider usage; not raw HTTP bytes or headers"},
         "silver_reference_objects": [row for row in objects if row["research_scope"] == "silver_reference"],
+        "silver_reference_packages": reference_packages,
         "silver_reference_metadata": {"kind": "model_generated_silver_not_human", "task_id_prefix": "reference:",
                                       "excluded_from_task_inputs": True, "separate_files_path": "var/model_reference",
-                                      "separate_files_included": False,
-                                      "note": "Back up model-reference manifests, labels and mappings separately after review; never describe them as independent human truth."},
+                                      "separate_files_included": True,
+                                      "package_count": len(reference_packages),
+                                      "file_count": len(reference_paths),
+                                      "excluded_env_files": excluded_reference_env,
+                                      "note": "Complete UTF-8 package files, including plans, labels, mappings and reports, remain isolated from main task inputs and app objects. They are model-generated silver, not independent human truth. File status is retained, including incomplete/failed records."},
         "cost_ledger": {"rows": ledger, "total_amount_usd": math.fsum(row["amount_usd"] for row in ledger),
                         "status_counts": dict(Counter(row["status"] for row in ledger)),
                         "scope": "All ledger rows; nonpublic task payloads restricted to financial fields. Reserved/failed charges retained, not reset or assumed free.",
@@ -312,7 +406,7 @@ def build_snapshot(root, *, created_at=None):
                            "automatic_restore_supported": False},
     }
     assert_safe(snapshot)
-    assert_safe({key: value for key, value in snapshot.items() if key != "silver_reference_objects"}, hidden=True)
+    assert_safe({key: value for key, value in snapshot.items() if key not in {"silver_reference_objects", "silver_reference_packages"}}, hidden=True)
     return snapshot
 
 
@@ -338,6 +432,10 @@ def export_archive(root, *, created_at=None):
                    "object_counts": snapshot["snapshot_audit"]["object_counts"],
                    "ledger_rows": len(snapshot["cost_ledger"]["rows"]),
                    "ledger_amount_usd": snapshot["cost_ledger"]["total_amount_usd"],
+                   "silver_reference_object_count": len(snapshot["silver_reference_objects"]),
+                   "silver_reference_package_count": len(snapshot["silver_reference_packages"]),
+                   "silver_reference_file_count": snapshot["silver_reference_metadata"]["file_count"],
+                   "silver_reference_package_summaries": [package["summary"] for package in snapshot["silver_reference_packages"]],
                    "automatic_restore_supported": False}
         created = []
         try:
