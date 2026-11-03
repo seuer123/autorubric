@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from lab.engine import selector_information, selection_material, estimate_tokens
-from lab.service import Lab, exact_quote
+from lab.service import Lab, exact_quote, citation_catalog, resolve_citation, source_text
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -59,6 +59,15 @@ class PromptBaselineTests(unittest.TestCase):
         self.assertEqual(exact_quote('"Only delivered orders."','Only delivered orders.'),'Only delivered orders.')
         with self.assertRaises(ValueError):exact_quote('Only shipped orders.','Only delivered orders.')
         with self.assertRaises(ValueError):exact_quote('""','Only delivered orders.')
+
+    def test_catalog_repairs_only_to_actual_visible_source_spans(self):
+        catalog=citation_catalog(self.task)
+        item={'source_id':next(iter(catalog)),'source':'a made up quote'}
+        resolve_citation(item,self.task)
+        self.assertEqual(item['source'],catalog[item['source_id']]['text'])
+        self.assertIn(item['source'],source_text(self.task))
+        with self.assertRaises(ValueError):resolve_citation({'source_id':'not-real'},self.task)
+        self.assertNotIn('query-Q1',json.dumps(catalog))
 
 
 if __name__=='__main__':unittest.main()

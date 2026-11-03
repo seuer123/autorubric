@@ -12,6 +12,7 @@ import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
+from .schemas import response_schema,normalize_answer
 
 MAX_PROJECT_USD = 40.0
 DEFAULT_MODEL = 'gpt-5.4-mini-2026-03-17'
@@ -19,6 +20,13 @@ DEFAULT_MODEL = 'gpt-5.4-mini-2026-03-17'
 # discounts are deliberately not deducted, keeping the ledger conservative.
 # https://developers.openai.com/api/docs/models/gpt-5.4-mini
 VERIFIED_RATES = {DEFAULT_MODEL: (0.75, 4.50)}
+# GPT-6 Astra is reserved for blinded model-reference auditing. Its ordinary
+# input/output rates are $10/$50; conservatively charge every input token at
+# the default 30-minute cache-write rate ($12.50), ignoring read discounts.
+# https://developers.openai.com/api/docs/models/gpt-6-astra
+# https://developers.openai.com/api/docs/guides/prompt-caching
+REFERENCE_MODEL='gpt-6-astra'
+VERIFIED_RATES[REFERENCE_MODEL]=(12.50,50.00)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -27,8 +35,11 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class ModelClient:
-    def __init__(self, store):
+    def __init__(self, store, model_override=None, reasoning_effort='low'):
         self.store = store
+        self.model_override=model_override
+        if reasoning_effort not in ('low','medium','high','xhigh','max'):raise ValueError('Unsupported reasoning effort.')
+        self.reasoning_effort=reasoning_effort
 
     def config(self):
         def number(name, default='0'):
@@ -40,7 +51,7 @@ class ModelClient:
         base = os.getenv('RUBRIC_API_BASE', 'https://api.openai.com/v1').rstrip('/')
         parsed = urlsplit(base)
         valid_url = base == 'https://api.openai.com/v1'
-        model = os.getenv('RUBRIC_MODEL', DEFAULT_MODEL)
+        model = self.model_override or os.getenv('RUBRIC_MODEL', DEFAULT_MODEL)
         key = os.getenv('OPENAI_API_KEY') or os.getenv('RUBRIC_API_KEY', '')
         limit = min(number('RUBRIC_BUDGET_USD', '40'), MAX_PROJECT_USD)
         rates = VERIFIED_RATES.get(model, (0,0))
@@ -55,7 +66,7 @@ class ModelClient:
                     fixture_notice='人工示例仅用于验证软件流程，不代表真实模型效果。',
                     price_note='按核对过的标准单价保守计费；未知费用保留预留额。40美元上限另留1美元余量，不统计外部程序的调用。')
 
-    def complete(self, system, data, phase, task_id, max_output=12000, repeat_id=0):
+    def complete(self, system, data, phase, task_id, max_output=12000, repeat_id=0, output_schema=None):
         c = self.config()
         if not c['ready']:
             raise ValueError('请在本地 .env.local 配置 OPENAI_API_KEY。模型和单价需通过核对，累计预算不超过40美元。')
@@ -63,11 +74,15 @@ class ModelClient:
                     dict(role='user', content=json.dumps(data, ensure_ascii=False, sort_keys=True,separators=(',',':'),allow_nan=False))]
         if not isinstance(max_output,int) or isinstance(max_output,bool) or not 1<=max_output<=16000:
             raise ValueError('输出上限必须在1–16000之间。')
-        body = dict(model=c['model'], messages=messages, max_completion_tokens=max_output, response_format={'type':'json_object'}, n=1,reasoning_effort='low',store=False)
+        schema=output_schema if output_schema is not None else response_schema(phase,data)
+        output_format={'type':'json_schema','json_schema':{'name':'rubric_'+phase,'strict':True,'schema':schema}} if schema else {'type':'json_object'}
+        body = dict(model=c['model'], messages=messages, max_completion_tokens=max_output, response_format=output_format, n=1,reasoning_effort=self.reasoning_effort,store=False)
         raw = json.dumps(body, ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
         # UTF-8 bytes plus envelope allowance is deliberately conservative for
         # byte-based tokenizers. Not a provider-billing guarantee.
         estimate_input = len(raw) + 1024
+        if c['model']==REFERENCE_MODEL and estimate_input>272000:
+            raise ValueError('Strong-reference request exceeds conservative short-context limit; no charge made.')
         reserved = (estimate_input*c['input_rate']+max_output*c['output_rate'])/1_000_000
         fingerprint = hashlib.sha256(raw+json.dumps([phase,task_id,repeat_id]).encode()).hexdigest()
         cached=self.store.get('completion',fingerprint)
@@ -79,15 +94,16 @@ class ModelClient:
         started = time.monotonic()
         request = Request(c['base']+'/chat/completions', data=raw, headers={'Authorization':'Bearer '+c['key'], 'Content-Type':'application/json'})
         payload = dict(model=c['model'],request_hash=fingerprint,estimated_input_tokens=estimate_input,max_output_tokens=max_output,
-                       input_rate=c['input_rate'],output_rate=c['output_rate'],created_at=time.time(),repeat_id=repeat_id,cached=False)
+                       input_rate=c['input_rate'],output_rate=c['output_rate'],created_at=time.time(),repeat_id=repeat_id,cached=False,reasoning_effort=self.reasoning_effort)
         self.store.put('request',dict(id=call_id,task_id=task_id,phase=phase,repeat_id=repeat_id,request=body))
         amount = reserved
         try:
-            with build_opener(NoRedirect()).open(request, timeout=120) as response:
+            with build_opener(NoRedirect()).open(request, timeout=180) as response:
                 response_raw = response.read(4_000_001)
                 if len(response_raw)>4_000_000:
                     raise ValueError('模型响应过大。')
             result = json.loads(response_raw)
+            payload['response_model']=result.get('model')
             self.store.put('response',dict(id=call_id,task_id=task_id,phase=phase,response=result))
             usage = result.get('usage', {})
             inp, out = usage.get('prompt_tokens'), usage.get('completion_tokens')
@@ -96,13 +112,16 @@ class ModelClient:
                 amount = (inp*c['input_rate']+out*c['output_rate'])/1_000_000
                 payload.update(input_tokens=inp,output_tokens=out)
             payload.update(latency_seconds=round(time.monotonic()-started,3), usage_reported=known_usage,
-                           billing_basis='configured_rates_and_provider_usage' if known_usage else 'conservative_reservation')
+                           billing_basis=('conservative_default_cache_write_rate_and_provider_usage' if c['model']==REFERENCE_MODEL else 'configured_rates_and_provider_usage') if known_usage else 'conservative_reservation')
             choice = result['choices'][0]
             if choice.get('finish_reason') not in ('stop', None):
                 raise ValueError('模型输出未正常结束，已记录费用；未创建准则或评分结果。')
+            if choice['message'].get('refusal'):
+                raise ValueError('模型拒绝输出；已记录实际费用。')
             answer = json.loads(choice['message']['content'])
             if not isinstance(answer,dict):
                 raise ValueError('模型输出必须是 JSON 对象。')
+            answer=normalize_answer(phase,answer)
             self.store.settle(call_id,amount,'complete',payload)
             cost=dict(call_id=call_id,amount_usd=amount,**payload)
             self.store.put('completion',dict(id=fingerprint,task_id=task_id,answer=answer,cost=cost),replace=True)

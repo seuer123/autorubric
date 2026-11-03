@@ -54,6 +54,9 @@ class Handler(BaseHTTPRequestHandler):
                 tasks=lab.list_tasks()
                 return self.respond(dict(**lab.model.status(),offline_available=False,task_count=len(tasks),dataset_errors=lab.dataset_errors))
             if path=='/api/tasks':return self.respond({'tasks':lab.list_tasks()})
+            if path=='/api/experiments':
+                from lab.reporting import experiment_progress
+                return self.respond(experiment_progress(ROOT,database=lab.store.path,experiment_id=query.get('experiment_id',[None])[0]))
             if path.startswith('/api/tasks/'):
                 from lab.engine import selection_material,estimate_tokens
                 task=lab.task(path.split('/')[-1])

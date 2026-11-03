@@ -6,6 +6,7 @@
     status: null, summaries: [], task: null, trajectoryId: null,
     selection: null, rubrics: [], rubricId: null, runs: [], runId: null,
     tab: "data", busy: false, loadVersion: 0, newRubrics: new Set(), newRuns: new Set(),
+    experiments: null, experimentsLoading: false,
   };
   const methods = {
     rules: { name: "仅任务规则", description: "不选择支持轨迹，作为仅依赖任务说明与规则的对照。" },
@@ -199,8 +200,9 @@
     const isPublic = provenance.kind === "public";
     $("source-card").className = `source-card${isFixture() ? " fixture" : ""}`;
     replace($("source-card"), node("h3", "", isFixture() ? "人工示例 · 仅验证流程" : isPublic ? "公开数据 · 来源可追溯" : "用户导入 · 来源待核验"),
-      node("p", "", isFixture() ? "这里的人工轨迹与确定性准则用于演示数据流，不是实证实验结果。" : "新准则生成与新轨迹评价需要模型 API。已保存版本可直接回放，不发起新调用。"));
-    if (provenance.notes) $("source-card").append(node("p", "", textValue(provenance.notes)));
+      node("p", "", isFixture() ? "这里的人工轨迹与确定性准则用于演示数据流，不是实证实验结果。" : isPublic ? "公开历史轨迹；执行环境版本未完全核实，仅用于探索验证。" : "新准则生成与新轨迹评价需要模型 API。已保存版本可直接回放，不发起新调用。"));
+    if (isPublic) $("source-card").append(node("p", "", "当前要求和弱标注状态以任务记录为准。已保存版本可直接回放，不发起新调用。"));
+    if (provenance.notes) $("source-card").append(isPublic ? details("导入时来源备注（原文）", pre(provenance.notes)) : node("p", "", textValue(provenance.notes)));
     if (provenance.revision) $("source-card").append(node("p", "", `数据版本：${provenance.revision}`));
     const link = linkedSource(provenance.source_url, "查看数据来源 ↗");
     if (link) $("source-card").append(link);
@@ -618,6 +620,124 @@
     $("evaluation-mode-note").textContent = rubric ? (rubric.mode === "fixture" ? "人工示例 · 确定性流程验证" : live ? "模型 API · 费用计入本地上限" : "该版本需要配置模型 API 后才能评价新轨迹") : "只有独立 Query 轨迹可在这里评价";
     renderGenerationConfig();
   }
+  function reported(value, suffix = "") {
+    return value === null || value === undefined || !Number.isFinite(Number(value)) ? "未记录" : `${number(value)}${suffix}`;
+  }
+  function reportedMoney(value) {
+    return value === null || value === undefined || !Number.isFinite(Number(value)) ? "未完整记录" : `$${Number(value).toFixed(6)}`;
+  }
+  function experimentTable(headers, rows, captionText) {
+    const wrap = node("div", "experiment-table-wrap");
+    const table = node("table", "experiment-table");
+    table.append(node("caption", "sr-only", captionText));
+    const head = node("thead"), headRow = node("tr");
+    for (const title of headers) { const cell = node("th", "", title); cell.scope = "col"; headRow.append(cell); }
+    head.append(headRow); table.append(head);
+    const body = node("tbody");
+    for (const values of rows) {
+      const row = node("tr");
+      for (const value of values) {
+        const cell = node("td");
+        cell.append(value instanceof Node ? value : document.createTextNode(String(value)));
+        row.append(cell);
+      }
+      body.append(row);
+    }
+    table.append(body); wrap.append(table); return wrap;
+  }
+  function renderExperiments() {
+    const data = state.experiments;
+    if (!data) return;
+    const inventory = data.inventory || {}, ledger = data.project_ledger || {};
+    replace($("experiment-inventory"),
+      metric("公开任务", reported(inventory.public_task_count), `开发 ${reported(inventory.splits?.dev)} · 保留集 ${reported(inventory.splits?.test)}；排除人工示例`),
+      metric("真实来源轨迹", reported(inventory.trajectory_count), `Support ${reported(inventory.support_count)} · Query ${reported(inventory.query_count)}`),
+      metric("来源模型", reported(inventory.model_count), "按可见数据实际统计，不是评测模型排名"),
+      metric("全库账本估算", reportedMoney(ledger.amount_usd), `${reported(ledger.call_count)} 条调用记录；包含其他实验及保守预留`));
+    const select = $("experiment-select");
+    replace(select);
+    for (const experiment of data.experiments || []) {
+      const option = node("option", "", `${experiment.experiment_id} · ${experiment.split === "dev" ? "开发" : "保留集"} · ${date(experiment.started_at)} · ${experiment.task_ids.length} 任务`);
+      option.value = experiment.experiment_id; select.append(option);
+    }
+    if (!select.options.length) { const option = node("option", "", "尚无已保存实验"); option.value = ""; select.append(option); }
+    select.value = data.selected_experiment_id || "";
+    const content = $("experiment-content");
+    replace(content);
+    if ((data.notices || []).length) content.append(node("p", "inline-warning", data.notices.join("\n")));
+    const experiment = data.selected;
+    if (!experiment) {
+      content.append(empty("尚无批量实验清单", "公开数据规模与全库账本仍可查看；本页不会自动生成实验或补造进度。"));
+      return;
+    }
+    content.append(node("p", "inline-warning", experiment.reference_note));
+    const summary = node("section", "card experiment-summary");
+    const heading = node("div", "item-head");
+    heading.append(node("h4", "", experiment.experiment_id), badge(experiment.exploratory ? "探索性实验 · 非正式效果证据" : "效果尚未验证", "warning"));
+    summary.append(heading,
+      node("p", "muted small", `${experiment.protocol_version} · ${experiment.model || "模型未记录"} · 重复编号 ${experiment.repeat_id ?? "未记录"} · ${experiment.task_ids.length} 个任务 · ${experiment.methods.length} 种方法`),
+      node("p", "experiment-fingerprint", `协议指纹 ${experiment.protocol_hash}`),
+      node("p", "muted small", `材料比例 ${experiment.budget_ratio == null ? "未记录" : `${number(experiment.budget_ratio * 100)}%`} · ${experiment.selection_config_status === "fixed_default_not_tuned" ? "固定默认配置，尚未调优" : experiment.selection_config_status} · 清单更新 ${date(experiment.updated_at)}`),
+      node("p", "muted small", experiment.note));
+    content.append(summary);
+    const counts = experiment.counts || {};
+    const stats = node("div", "metric-grid experiment-progress-stats");
+    stats.append(metric("计划评价单元", reported(counts.planned), "任务 × 方法 × 固定 query 范围"),
+      metric("已核对保存记录", reported(counts.completed), `另有 ${reported(counts.unknown)} 项记录待核验；不代表评分正确`),
+      metric("评价失败", reported(counts.failed), "失败仍保留在计划分母内"),
+      metric("上游阻塞", reported(counts.blocked), "预处理或准则生成未完成／失败"),
+      metric("待运行", reported(counts.pending), "计划中尚无结果的评价单元"),
+      metric("评价处理中", reported(counts.running), "只显示清单状态，不推断后台进程存活"));
+    content.append(stats);
+    const progressCard = node("section", "card experiment-report-card");
+    const progressHead = node("div", "card-header");
+    progressHead.append(node("h4", "", "逐任务 × 方法进展"), node("span", "muted small", "保存记录数 / 固定 query 分母"));
+    progressCard.append(progressHead);
+    const labels = { complete: ["记录齐备", "success"], blocked: ["上游阻塞", "warning"], has_failures: ["存在失败", "danger"], record_missing: ["记录待核验", "warning"], running: ["处理中", "query"], pending: ["待运行", "neutral"] };
+    const rows = (experiment.rows || []).map((row) => {
+      const task = node("div", "experiment-task-cell");
+      task.append(node("strong", "", row.task_id), node("small", "muted", row.task_title));
+      const status = labels[row.status] || [row.status, "neutral"];
+      const completed = `${reported(row.counts.completed)} / ${reported(row.denominator)}`;
+      return [task, methods[row.method]?.name || row.method, completed,
+        `${reported(row.counts.failed)} / ${reported(row.counts.blocked)} / ${reported(row.counts.pending)}`,
+        `${reported(row.selected_count)} / ${reported(row.support_count)}`,
+        `${reported(row.candidate_contrast_groups)} / ${reported(row.candidate_alternative_groups)}`,
+        badge(status[0], status[1])];
+    });
+    progressCard.append(experimentTable(["任务", "方法", "保存 / 计划", "失败 / 阻塞 / 待运行", "选中 / 支持轨迹", "候选正反 / 替代组", "状态"], rows, "本实验各任务和方法的固定范围进展"),
+      node("p", "experiment-table-note", "候选关系来自已保存选样快照，属于弱标注统计；未记录显示缺失，不当作 0。不同实验、协议指纹和开发修订不汇总。"));
+    content.append(progressCard);
+    const costs = experiment.cost_report || {};
+    const costCard = node("section", "card experiment-report-card");
+    const costHead = node("div", "card-header");
+    costHead.append(node("h4", "", "本实验成本口径"), node("span", "muted small", `新增付款估算 ${reportedMoney(costs.incremental_payment_estimate_usd)}`));
+    costCard.append(costHead, node("p", "experiment-table-note", costs.note || "该实验未保存成本汇总。"));
+    if (costs.available && costs.methods?.length) {
+      const costRows = costs.methods.map((row) => [row.task_id, methods[row.method]?.name || row.method,
+        reportedMoney(row.incremental_payment_estimate_usd), reportedMoney(row.original_execution_cost_usd),
+        reportedMoney(row.shared_preprocessing_cost_usd), reportedMoney(row.standalone_with_preprocessing_usd)]);
+      costCard.append(experimentTable(["任务", "方法", "本轮新增付款", "原始调用重建", "共享预处理", "独立运行含预处理"], costRows, "方法成本与全库账本分开列示"));
+    }
+    costCard.append(node("p", "experiment-table-note", "材料字节预算与供应商实际输入 token 分开记录。缓存不算独立重复；各方法的独立运行成本不能相加作为真实付款。"));
+    content.append(costCard, node("p", "muted small", `只读快照 ${date(data.generated_at)} · 点击“刷新实验进展”更新；没有后台轮询。`));
+  }
+  async function loadExperiments(id = state.experiments?.selected_experiment_id) {
+    if (state.experimentsLoading) return;
+    state.experimentsLoading = true;
+    $("experiment-refresh").disabled = true;
+    $("experiment-select").disabled = true;
+    $("panel-experiments").setAttribute("aria-busy", "true");
+    try {
+      state.experiments = await api(`/api/experiments${id ? `?experiment_id=${encodeURIComponent(id)}` : ""}`);
+      renderExperiments();
+    } finally {
+      state.experimentsLoading = false;
+      $("experiment-refresh").disabled = false;
+      $("experiment-select").disabled = !state.experiments?.experiments?.length;
+      $("panel-experiments").removeAttribute("aria-busy");
+    }
+  }
   function openTab(name, focus = false) {
     state.tab = name;
     document.querySelectorAll(".tab[data-tab]").forEach((tab) => {
@@ -628,6 +748,7 @@
       if (active && focus) tab.focus();
     });
     for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.id !== `panel-${name}`;
+    if (name === "experiments" && !state.experiments && !state.experimentsLoading) loadExperiments().catch((error) => notice(error.message, "error"));
   }
   function openTrajectory(id) {
     state.trajectoryId = id;
@@ -683,6 +804,8 @@
       if (next !== null) { event.preventDefault(); openTab(tabs[next].dataset.tab, true); }
     });
   });
+  $("experiment-refresh").addEventListener("click", () => loadExperiments().catch((error) => notice(error.message, "error")));
+  $("experiment-select").addEventListener("change", () => loadExperiments($("experiment-select").value).catch((error) => notice(error.message, "error")));
   $("task-select").addEventListener("change", () => action("正在载入任务与已保存记录…", () => loadTask($("task-select").value)));
   $("refresh-button").addEventListener("click", () => action("正在刷新本地任务与配置状态…", () => loadAll(state.task?.id)));
   for (const id of ["selection-method", "selection-budget", "selection-seed", "generation-mode"]) {

@@ -277,9 +277,19 @@ class ModelSafetyAndCacheTests(IsolatedCase):
 
     def test_cache_is_scoped_to_task_and_phase(self):
         opener = self.allow_mock_model()
-        for task, phase in (("task-a", "generation"), ("task-b", "generation"), ("task-a", "evaluation")):
+        for task, phase in (("task-a", "test-generation"), ("task-b", "test-generation"), ("task-a", "test-evaluation")):
             self.lab.model.complete("same prompt", {}, phase, task)
         self.assertEqual(opener.open.call_count, 3)
+
+    def test_evaluation_transport_uses_strict_shape_and_preserves_raw(self):
+        self.allow_mock_model({'judgments':{'C1':{'state':'satisfied','evidence':['e1'],'reason':'visible evidence'}}})
+        answer,cost=self.lab.model.complete('evaluate',{'criteria':[{'id':'C1'}],'trajectory':{'steps':[{'id':'e1'}]}},'evaluation','test-task')
+        request=self.lab.store.get('request',cost['call_id'])['request']
+        self.assertEqual(request['response_format']['type'],'json_schema')
+        self.assertTrue(request['response_format']['json_schema']['strict'])
+        self.assertEqual(answer['judgments'][0]['criterion_id'],'C1')
+        response=self.lab.store.get('response',cost['call_id'])['response']
+        self.assertIsInstance(json.loads(response['choices'][0]['message']['content'])['judgments'],dict)
 
     def test_status_and_persisted_request_do_not_include_key(self):
         self.allow_mock_model()
