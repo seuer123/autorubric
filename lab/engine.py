@@ -87,7 +87,7 @@ def _feature_view(trajectory: dict, requirements: dict) -> dict:
         if rid not in requirements or not isinstance(feature, dict):
             continue
         state = feature.get("state", "unknown")
-        if state not in STATES:
+        if not isinstance(state, str) or state not in STATES:
             raise ValueError("Invalid weak feature state for " + rid)
         original_evidence = feature.get("evidence", [])
         if not isinstance(original_evidence, list) or any(not isinstance(sid, str) for sid in original_evidence):
@@ -99,7 +99,7 @@ def _feature_view(trajectory: dict, requirements: dict) -> dict:
             "content", "arguments", "result"
         )) for sid in evidence)
         condition_matches = ("condition" not in feature or feature["condition"] == requirements[rid].get("condition"))
-        applicable = feature.get("applicable") is not False
+        applicable = "applicable" not in feature or feature["applicable"] is True
         observable = state in OBSERVABLE_STATES and cited and has_content and condition_matches and applicable
         path = feature.get("path", "")
         path = path.strip() if isinstance(path, str) else ""
@@ -145,11 +145,9 @@ def _analysis(task: dict) -> dict:
         if not condition or not requirement.get("source"):
             continue
         declared_paths = requirement.get("allowed_paths", [])
-        allowed_paths = set(declared_paths) if isinstance(declared_paths, list) and all(isinstance(p, str) for p in declared_paths) else set()
+        allowed_paths = {p.strip() for p in declared_paths if p.strip()} if isinstance(declared_paths, list) and all(isinstance(p, str) for p in declared_paths) else set()
         # A path label describes an implementation, not its legality. Require a
         # normative allowlist and source before rewarding an alternative pair.
-        if not requirement.get("source"):
-            allowed_paths.clear()
         for left, right in itertools.combinations(sorted(support), 2):
             lf, rf = features[left].get(rid), features[right].get(rid)
             if not lf or not rf or not lf["usable_for_relations"] or not rf["usable_for_relations"]:
@@ -248,6 +246,40 @@ def _difficulty(analysis: dict, tid: str) -> float:
         return sum(explicit) / len(explicit)
     # Explicitly a proxy, not a claim that every violation is a difficult case.
     return sum(f["state"] == "violated" for f in features) / len(features) if features else 0.0
+
+
+def selector_information(task: dict, budget: int, config: dict | None = None) -> dict:
+    """Expose the same compiled evidence and a cost oracle to prompt selection.
+
+    Enumerating up to ten candidates is an aid to the baseline, not a proposed
+    optimization algorithm. For larger pools use one measured-budget feedback
+    round, and report violations separately from selection quality.
+    """
+    analysis = _analysis(task)
+    settings = _selection_config(task, config)
+    ids = sorted(analysis['support'])
+    info = {
+        'compiled_features': analysis['features'],
+        'relation_groups': list(analysis['groups'].values()),
+        'coverage_denominators': {k: len(v) for k, v in analysis['available'].items()},
+        'configuration': settings,
+        'difficulty_proxy': {tid: _difficulty(analysis, tid) for tid in ids},
+        'base_material_bytes': estimate_tokens(_material(task, analysis, set())),
+        'cost_definition': 'Length of UTF-8 canonical compact sorted JSON selection material; includes context, full logs, compiled features and present relation notes. This is a material-byte budget, not actual API tokens.',
+        'feedback_round_limit': 1,
+    }
+    info['subset_cost_oracle'] = []
+    if len(ids) <= 10:
+        for n in range(1, len(ids) + 1):
+            for chosen in itertools.combinations(ids, n):
+                subset = set(chosen)
+                cost = estimate_tokens(_material(task, analysis, subset))
+                info['subset_cost_oracle'].append({
+                    'selected_ids': list(chosen), 'material_bytes': cost,
+                    'within_budget': cost <= budget, 'coverage': _coverage(analysis, subset),
+                })
+    info['oracle_complete'] = len(ids) <= 10
+    return info
 
 
 def freeze_selection_config(dev_tasks: list[dict], *, combination_alpha: float = 0.5,

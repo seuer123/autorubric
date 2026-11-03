@@ -145,6 +145,17 @@ class EngineTests(unittest.TestCase):
         b["features"]["authorization"]["applicable"] = False
         material = selection_material(self.task, ["support-A", "support-B"])
         self.assertFalse(any(r["kind"] == "contrast" for r in material["relations"]))
+        b["features"]["authorization"]["applicable"] = None
+        material = selection_material(self.task, ["support-A", "support-B"])
+        self.assertFalse(any(r["kind"] == "contrast" for r in material["relations"]))
+
+    def test_missing_path_does_not_become_permitted_empty_path(self):
+        requirement = self.task["requirements"][0]
+        requirement["allowed_paths"] = ["", "list_then_lookup"]
+        b = next(t for t in self.task["trajectories"] if t["id"] == "support-B")
+        b["features"]["eligibility"]["path"] = ""
+        material = selection_material(self.task, ["support-B", "support-C"])
+        self.assertFalse(any(r["kind"] == "alternative" for r in material["relations"]))
 
     def test_ablations_keep_information_and_budget_accounting(self):
         for method, disabled in (("relations_no_contrast", "contrast"), ("relations_no_alternative", "alternative")):

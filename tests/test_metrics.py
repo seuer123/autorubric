@@ -128,6 +128,17 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(group["primary_items"], 2)
         self.assertEqual(group["task_macro_f1"], 0.5)
 
+    def test_structurally_invalid_state_is_an_error_not_a_crash(self):
+        self.runs[0]["judgments"][0]["state"] = {"invalid": "shape"}
+        self.assertEqual(self.group()["task_macro_f1"], 0.5)
+
+    def test_unroutable_run_does_not_remove_expected_reference_cells(self):
+        self.runs[0]["rubric_id"] = ["not-an-id"]
+        result = self.evaluate()
+        self.assertTrue(result["available"])
+        self.assertEqual(result["per_group"][0]["task_macro_f1"], 0.5)
+        self.assertEqual(result["cache_audit"]["unroutable_run_records"], 1)
+
     def test_na_and_unknown_predictions_are_errors_for_observable_reference(self):
         for state in ("na", "unknown"):
             self.runs[0]["judgments"][0]["state"] = state

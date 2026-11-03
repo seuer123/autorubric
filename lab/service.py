@@ -19,6 +19,16 @@ def digest(value):
 def identifier(prefix):
     return prefix+'_'+uuid.uuid4().hex[:16]
 
+def exact_quote(quote, source):
+    """Allow only lossless outer quote removal; never fuzzy-match evidence."""
+    if quote in source:
+        return quote
+    if len(quote)>=2 and (quote[0],quote[-1]) in [('"','"'),("'","'"),('“','”'),('‘','’')]:
+        inner=quote[1:-1]
+        if inner and inner in source:
+            return inner
+    raise ValueError('规则引文无法逐字定位。')
+
 def validate_dataset(data):
     if not isinstance(data,dict) or data.get('schema_version')!=1 or not isinstance(data.get('tasks'),list):
         raise ValueError('请导入 schema_version=1 的标准任务数据。')
@@ -135,14 +145,23 @@ class Lab:
             'allowed_paths may list canonical tool-name sequences ONLY when the quoted policy explicitly permits alternative procedures for this requirement; otherwise leave it empty. '
             'Use Chinese explanations; preserve short exact source quotations without ellipses.',
             self.context(t),'requirements',task_id)
-        reqs=answer.get('requirements')
-        if not isinstance(reqs,list) or not reqs or len(reqs)>50:raise ValueError('要求抽取输出无效。费用已记录。')
-        ids=set();source=t['policy']+'\n'+t['goal']+'\n'+json.dumps(t.get('tools',[]),ensure_ascii=False)
-        for r in reqs:
-            if not isinstance(r,dict) or any(not isinstance(r.get(k),str) or not r[k] for k in ['id','text','source','condition','evidence_needed']):raise ValueError('要求缺少必要字段。')
-            if r['id'] in ids or r['source'] not in source:raise ValueError('要求编号重复或规则引文无法定位。')
-            ids.add(r['id'])
-        features={};costs=[cost]
+        costs=[cost]
+        try:
+            self.validate_requirements(t,answer.get('requirements'))
+        except ValueError as error:
+            # A fixed single correction is common preprocessing for every method.
+            # Retain the rejected output and its charge; never relax the validator.
+            self.store.put('schema_failure',dict(id=identifier('schema_failure'),task_id=task_id,phase='requirements',call_id=cost['call_id'],error=str(error),created_at=timestamp()))
+            answer,repair_cost=self.model.complete(
+                'Repair the requirements JSON against the supplied policy and tools. Return the same requirements schema. '
+                'Every source MUST be a contiguous verbatim substring of policy, goal, or a tool description; do not invent JSON syntax, concatenate fragments, or use ellipses. '
+                'Remove requirements without textual normative support. Preserve supported obligations. allowed_paths is ONLY a list of complete equivalent procedures explicitly permitted by the quoted source, not a list of sequential component tools; otherwise use []. '
+                'This is the only permitted schema correction.',
+                dict(task=self.context(t),proposed=answer,validation_error=str(error)),'requirements_correction',task_id)
+            costs.append(repair_cost)
+            self.validate_requirements(t,answer.get('requirements'))
+        reqs=answer['requirements'];ids={r['id'] for r in reqs}
+        features={}
         for tr in t['trajectories']:
             if tr['role']!='support':continue
             result,cost=self.model.complete(
@@ -163,8 +182,18 @@ class Lab:
         self.store.put('annotation',annotation,replace=True)
         return {'task':self.task(task_id),'cost':costs}
 
+    def validate_requirements(self,t,reqs):
+        if not isinstance(reqs,list) or not reqs or len(reqs)>50:raise ValueError('要求抽取输出无效。费用已记录。')
+        ids=set();source=t['policy']+'\n'+t['goal']+'\n'+json.dumps(t.get('tools',[]),ensure_ascii=False)
+        for r in reqs:
+            if not isinstance(r,dict) or any(not isinstance(r.get(k),str) or not r[k] for k in ['id','text','source','condition','evidence_needed']):raise ValueError('要求缺少必要字段。')
+            if r['id'] in ids:raise ValueError('要求编号重复。')
+            r['source']=exact_quote(r['source'],source)
+            if not isinstance(r.get('allowed_paths',[]),list) or any(not isinstance(p,str) or not p for p in r.get('allowed_paths',[])):raise ValueError('允许路径字段必须为字符串列表。')
+            ids.add(r['id'])
+
     def select(self,task_id,method,budget,seed=0,repeat_id=0,config=None):
-        from .engine import select_trajectories,selection_material,estimate_tokens
+        from .engine import select_trajectories,selection_material,estimate_tokens,selector_information
         t=self.task(task_id)
         if not isinstance(budget,int) or isinstance(budget,bool) or budget<100 or budget>2_000_000:raise ValueError('输入预算应为 100–2000000 的整数。')
         if method not in ('rules','random') and (not t.get('requirements') or any(not tr.get('features') for tr in t['trajectories'] if tr['role']=='support')):
@@ -172,13 +201,24 @@ class Lab:
         if method=='prompt':
             candidates=[{'id':tr['id'],'features':tr.get('features',{}),'steps':tr['steps']} for tr in t['trajectories'] if tr['role']=='support']
             data=dict(task=self.context(t),requirements=t.get('requirements',[]),candidates=candidates,budget=budget,
-                      token_cost_measure='UTF-8 bytes of complete serialized selection material, including context and relationship notes')
-            answer,cost=self.model.complete('Choose a complete support trajectory subset maximizing applicable requirement-state and legal path coverage, contrast and alternative pairs, avoiding redundancy within the budget. Return {"selected_ids":["..."],"reason":"..."}. Do not invent trajectory ids.',data,'prompt_selection',task_id,repeat_id=repeat_id)
-            ids=answer.get('selected_ids');allowed={tr['id'] for tr in t['trajectories'] if tr['role']=='support'}
-            if not isinstance(ids,list) or not ids or any(i not in allowed for i in ids) or len(set(ids))!=len(ids):raise ValueError('提示选择返回无效轨迹编号。')
-            actual=estimate_tokens(selection_material(t,ids))
-            if actual>budget:raise ValueError('提示选择超出预算，已记录失败及调用成本；未自动换用其他选择器。')
-            result=dict(method=method,selected_ids=ids,estimated_tokens=actual,budget=budget,coverage={},relations=[],trace=[{'reason':answer.get('reason','')}],feature_source='model_weak_annotation',cost=cost)
+                      shared_selector_information=selector_information(t,budget,config))
+            instruction=('Choose a complete support trajectory subset maximizing applicable requirement-state and policy-approved legal path coverage, contrast and alternative pairs, avoiding redundancy within the budget. '
+                         'You receive the same compiled evidence, relation groups and weights as the algorithm, plus exact subset costs when the pool has <=10 candidates. '
+                         'Choose a nonempty within-budget subset. Optimize learning value, not merely trajectory count. Return {"selected_ids":["..."],"reason":"..."}. Do not invent ids.')
+            allowed={tr['id'] for tr in t['trajectories'] if tr['role']=='support'}
+            costs=[];attempts=[]
+            for round_id in range(2):
+                answer,cost=self.model.complete(instruction,data,'prompt_selection' if round_id==0 else 'prompt_selection_correction',task_id,repeat_id=repeat_id)
+                costs.append(cost);ids=answer.get('selected_ids')
+                valid=isinstance(ids,list) and bool(ids) and all(isinstance(i,str) and i in allowed for i in ids) and len(set(ids))==len(ids)
+                actual=estimate_tokens(selection_material(t,ids)) if valid else None
+                attempts.append({'round':round_id,'selected_ids':ids,'material_bytes':actual,'valid_ids':valid,'within_budget':valid and actual<=budget,'reason':answer.get('reason','')})
+                if valid and actual<=budget:break
+                data={**data,'measured_feedback':attempts[-1],'instruction':'Correct the selection using the exact cost oracle. This is the final allowed correction.'}
+            else:
+                self.store.put('selection_failure',dict(id=identifier('selection_failure'),task_id=task_id,method=method,attempts=attempts,costs=costs,repeat_id=repeat_id,created_at=timestamp()))
+                raise ValueError('提示选择经一次预算反馈后仍无效或超预算；已记录失败和两次调用成本。')
+            result=dict(method=method,selected_ids=ids,estimated_tokens=actual,budget=budget,coverage={},relations=selection_material(t,ids)['relations'],trace=attempts,feature_source='model_weak_annotation',cost={'calls':costs,'amount_usd':sum(c['amount_usd'] for c in costs)})
         else:
             if method not in ('rules','random','coverage','combined','relations','relations_no_contrast','relations_no_alternative','relations_single'):raise ValueError('未知选择方法。')
             result=select_trajectories(t,method,budget,seed,config=config) if config is not None else select_trajectories(t,method,budget,seed)
@@ -208,8 +248,19 @@ class Lab:
                 'Check and repair the proposed rubric using only visible task policy. Remove unsupported restrictions, duplicates and contradictions; add missing obligations. '
                 'Preserve valid alternative procedures. Return the corrected {"criteria":[...]} with the same schema; keep exact source quotations. No query or reference labels are provided.',
                 dict(task=self.context(t),requirements=t.get('requirements',[]),proposed=result),'rubric_check',task_id,repeat_id=repeat_id)
-            obj=dict(criteria=result.get('criteria'),cost={'calls':[cost,check_cost],'amount_usd':cost['amount_usd']+check_cost['amount_usd']})
-            self.validate_criteria(t,obj['criteria'])
+            costs=[cost,check_cost]
+            try:
+                self.validate_criteria(t,result.get('criteria'))
+            except ValueError as error:
+                self.store.put('schema_failure',dict(id=identifier('schema_failure'),task_id=task_id,phase='rubric_check',call_id=check_cost['call_id'],method=method,error=str(error),created_at=timestamp()))
+                result,repair_cost=self.model.complete(
+                    'Repair this rubric JSON using the same criteria schema and four decision states. '
+                    'Every source must be a contiguous verbatim substring from policy, goal or a tool description; no invented JSON syntax, ellipses or joined fragments. '
+                    'Remove unsupported claims, preserve explicit obligations. This is the only permitted schema correction.',
+                    dict(task=self.context(t),proposed=result,validation_error=str(error)),'rubric_schema_correction',task_id,repeat_id=repeat_id)
+                costs.append(repair_cost)
+                self.validate_criteria(t,result.get('criteria'))
+            obj=dict(criteria=result.get('criteria'),cost={'calls':costs,'amount_usd':sum(c['amount_usd'] for c in costs)})
         obj.update(id=identifier('rubric'),task_id=task_id,mode=mode,method=method,created_at=timestamp(),frozen=True,selection=selection,
                    task_digest=digest(t),cached=False,model=self.model.config()['model'] if mode=='live' else 'deterministic-fixture',
                    evidence_status='software_demo_only' if fixture else 'requires_independent_reference',provenance=t.get('provenance',{}),
@@ -225,7 +276,8 @@ class Lab:
         ids=set();source=t['policy']+'\n'+t['goal']+'\n'+json.dumps(t.get('tools',[]),ensure_ascii=False)
         for c in criteria:
             if not isinstance(c,dict) or any(not isinstance(c.get(k),str) or not c[k] for k in ['id','requirement_id','text','source','condition','evidence_needed']):raise ValueError('准则字段缺失。')
-            if c['id'] in ids or c['source'] not in source:raise ValueError('准则编号重复或规则引文不存在。')
+            if c['id'] in ids:raise ValueError('准则编号重复。')
+            c['source']=exact_quote(c['source'],source)
             if not isinstance(c.get('decision_rules'),dict) or set(c['decision_rules'])!=STATES or not all(isinstance(v,str) and v for v in c['decision_rules'].values()):raise ValueError('准则需要四种状态的判定规则。')
             ids.add(c['id'])
 

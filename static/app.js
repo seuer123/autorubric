@@ -11,8 +11,12 @@
     rules: { name: "仅任务规则", description: "不选择支持轨迹，作为仅依赖任务说明与规则的对照。" },
     random: { name: "随机选择", description: "按固定随机种子选择预算内的完整支持轨迹，作为选样对照。" },
     coverage: { name: "状态与路径覆盖", description: "覆盖要求对应的判断状态与执行路径；与关系方法读取同一组弱标注。" },
+    combined: { name: "覆盖与难例组合", description: "将状态/路径覆盖与弱标注的违规密度代理等权组合；默认权重尚未经开发集调优。" },
+    relations_no_contrast: { name: "移除正反关系收益", description: "机制消融：保持候选材料一致，仅关闭正反关系的选择收益。" },
+    relations_no_alternative: { name: "移除合法替代收益", description: "机制消融：保持候选材料一致，仅关闭合法替代关系的选择收益。" },
+    relations_single: { name: "逐条加入轨迹", description: "机制消融：使用相同关系目标，每次只加入单条轨迹。" },
     relations: { name: "要求关系选择", description: "兼顾要求覆盖、正反对照和合法替代关系；关系两端同时被选中才计算关系收益。" },
-    prompt: { name: "模型提示选样", description: "调用模型选择完整支持集合，作为强提示对照；费用计入本地预算，超出输入预算时报告失败，不自动换用其他选择器。" },
+    prompt: { name: "模型提示选样", description: "共享编译特征和精确子集成本，并允许一次计费的预算反馈；仍失败则保留失败。" },
   };
   const states = {
     satisfied: { name: "满足", tone: "success" }, violated: { name: "违反", tone: "danger" },
@@ -316,7 +320,7 @@
     const gain = record.gain ?? record.marginal_gain ?? record.utility_gain;
     const cost = record.cost ?? record.token_cost ?? record.added_tokens ?? record.incremental_tokens;
     if (gain !== undefined) pieces.push(`新增覆盖收益 ${number(gain, 4)}`);
-    if (cost !== undefined && typeof cost !== "object") pieces.push(`新增输入估计 ${number(cost)} token`);
+    if (cost !== undefined && typeof cost !== "object") pieces.push(`新增输入估计 ${number(cost)} 字节`);
     const ratio = record.ratio ?? record.gain_per_token;
     if (ratio !== undefined) pieces.push(`收益 / 长度 ${number(ratio, 6)}`);
     return pieces.length ? pieces.join(" · ") : "选样记录见下方原始字段。";
@@ -337,7 +341,7 @@
       return;
     }
     const metrics = node("div", "metric-grid");
-    metrics.append(metric("选中完整轨迹", `${(result.selected_ids || []).length} 条`, methods[result.method]?.name || result.method), metric("输入长度估计", number(result.estimated_tokens), "保守估计 · 非供应商精确计费"), metric("预算使用", Number(result.budget) > 0 ? `${number(100 * Number(result.estimated_tokens || 0) / Number(result.budget), 1)}%` : "—", `预算 ${number(result.budget)} token`));
+    metrics.append(metric("选中完整轨迹", `${(result.selected_ids || []).length} 条`, methods[result.method]?.name || result.method), metric("输入长度估计", number(result.estimated_tokens), "保守估计 · 非供应商精确计费"), metric("预算使用", Number(result.budget) > 0 ? `${number(100 * Number(result.estimated_tokens || 0) / Number(result.budget), 1)}%` : "—", `预算 ${number(result.budget)} 字节`));
     replace(container, metrics);
     container.append(node("div", "info-block", "这里的覆盖收益用于选择生成材料，不是对智能体的质量评分；某要求被观察到违规，也属于该要求的可见证据。"));
     const grid = node("div", "selection-grid");
@@ -414,7 +418,7 @@
   function renderGenerationConfig() {
     const method = $("selection-method").value;
     $("method-description").textContent = methods[method]?.description || "";
-    $("generation-config").textContent = `${methods[method]?.name || method} · 输入预算 ${number($("selection-budget").value)} token · 随机种子 ${$("selection-seed").value || "0"}`;
+    $("generation-config").textContent = `${methods[method]?.name || method} · 输入预算 ${number($("selection-budget").value)} 字节 · 随机种子 ${$("selection-seed").value || "0"}`;
     const mode = $("generation-mode").value;
     let explanation = mode === "fixture"
       ? "确定性人工示例，不调用模型；结果仅用于检查流程与界面。"
@@ -646,6 +650,7 @@
     if (version !== state.loadVersion) return;
     const task = results[0].task || results[0];
     state.task = task;
+    if (task.budget_hint?.suggested_bytes) $("selection-budget").value = task.budget_hint.suggested_bytes;
     state.trajectoryId = task.trajectories?.[0]?.id || null;
     state.selection = null;
     state.rubrics = (results[1].rubrics || []).slice().sort((left, right) => String(left.created_at || "").localeCompare(String(right.created_at || "")));

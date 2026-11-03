@@ -174,13 +174,13 @@ def _validate_reference(tasks: list, rubrics: list, reference: dict, include_spl
 
 
 def _failure(run: dict) -> bool:
-    return bool(run.get("error")) or run.get("status") in {"failed", "error", "invalid", "cancelled"}
+    return bool(run.get("error")) or run.get("status") in ("failed", "error", "invalid", "cancelled")
 
 
 def _origin(run: dict, all_runs: dict) -> str:
     seen = set()
     current = run
-    while current.get("cached_from") in all_runs and current.get("cached_from") not in seen:
+    while isinstance(current.get("cached_from"), str) and current.get("cached_from") in all_runs and current.get("cached_from") not in seen:
         previous = current["cached_from"]
         seen.add(previous)
         current = all_runs[previous]
@@ -236,7 +236,7 @@ def _prediction_map(run: dict, rubric: dict, trajectory: dict, mappings: dict) -
         if not isinstance(judgment, dict):
             return {}, "invalid_judgment_schema"
         cid, state = judgment.get("criterion_id"), judgment.get("state")
-        if cid not in criterion_ids or cid in seen or state not in STATES:
+        if not isinstance(cid, str) or not isinstance(state, str) or cid not in criterion_ids or cid in seen or state not in STATES:
             return {}, "invalid_or_duplicate_judgment"
         seen.add(cid)
         rid = mappings.get((rubric["id"], cid))
@@ -326,7 +326,11 @@ def evaluate_against_reference(tasks: list[dict], rubrics: list[dict], runs: lis
         return _unavailable("no_eligible_research_rubrics", excluded=excluded)
     run_index = {run["id"]: run for run in runs if isinstance(run.get("id"), str)}
     runs_by_query = defaultdict(list)
+    unroutable_runs = 0
     for run in runs:
+        if not isinstance(run.get("rubric_id"), str) or not isinstance(run.get("trajectory_id"), str):
+            unroutable_runs += 1
+            continue
         runs_by_query[(run.get("rubric_id"), run.get("trajectory_id"))].append(run)
     reports, origins_per_group, used_run_records = [], {}, []
     for group_key, group_rubrics in sorted(groups.items()):
@@ -405,6 +409,7 @@ def evaluate_against_reference(tasks: list[dict], rubrics: list[dict], runs: lis
                   "reference_items": len(labels), "primary_items": sum(item["state"] in PRIMARY_STATES for item in labels.values())},
         "per_group": reports, "excluded": excluded, "errors": [],
         "cache_audit": {"run_records_considered": len(used_run_records),
+                        "unroutable_run_records": unroutable_runs,
                         "effective_execution_count": len(total_origins),
                         "shared_executions_between_groups": overlap,
                         "independent_repeats_verified": False,

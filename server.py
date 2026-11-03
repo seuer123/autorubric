@@ -54,7 +54,13 @@ class Handler(BaseHTTPRequestHandler):
                 tasks=lab.list_tasks()
                 return self.respond(dict(**lab.model.status(),offline_available=False,task_count=len(tasks),dataset_errors=lab.dataset_errors))
             if path=='/api/tasks':return self.respond({'tasks':lab.list_tasks()})
-            if path.startswith('/api/tasks/'):return self.respond(lab.task(path.split('/')[-1]))
+            if path.startswith('/api/tasks/'):
+                from lab.engine import selection_material,estimate_tokens
+                task=lab.task(path.split('/')[-1])
+                base=estimate_tokens(selection_material(task,[]))
+                full=estimate_tokens(selection_material(task,[tr['id'] for tr in task['trajectories'] if tr['role']=='support']))
+                task['budget_hint']={'context_bytes':base,'full_bytes':full,'suggested_bytes':base+int(.6*(full-base)),'unit':'material_utf8_bytes'}
+                return self.respond(task)
             tid=query.get('task_id',[None])[0]
             if path=='/api/rubrics':return self.respond({'rubrics':lab.store.list('rubric',tid)})
             if path=='/api/runs':return self.respond({'runs':lab.store.list('run',tid)})
