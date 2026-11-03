@@ -656,7 +656,8 @@
   function renderSilverReference(reference) {
     const card = node("section", "card experiment-report-card silver-reference-card");
     const head = node("div", "card-header");
-    head.append(node("h4", "", "强模型银标准 · 已保存的参考一致性"), badge(reference.available ? "报告已保存" : "待完成／未提供", reference.available ? "query" : "neutral"));
+    const statusNames = { stopped_service_errors: "已停止 · 服务失败", stage_failures: "存在失败 · 比较不可用", records_unverified: "停止记录待核验", binding_invalid: "绑定待核验", unavailable: "比较不可用" };
+    head.append(node("h4", "", "强模型银标准 · 参考复核记录"), badge(reference.available ? "报告已保存" : statusNames[reference.status] || "待完成／未提供", reference.available ? "query" : statusNames[reference.status] ? "warning" : "neutral"));
     card.append(head, node("p", "experiment-table-note", reference.message || "暂无绑定本实验的报告。"));
     if (reference.packet_id) {
       const scope = reference.scope || {};
@@ -665,6 +666,20 @@
         metric("已登记范围", `${reported(scope.task_count)} 任务 / ${reported(scope.query_count)} Query`, `${reported(scope.requirement_count)} 项任务级要求；主标签 repeat ${reference.primary_repeat ?? "未记录"}`),
         metric("每方法固定分母", reported(scope.fixed_denominator), "只覆盖已登记要求与 Query；不代表全任务准确率"));
       card.append(stats);
+    }
+    const stages = reference.stage_progress;
+    if (stages?.available) {
+      const requirements = stages.requirements, labels = stages.labels, primary = stages.primary, second = stages.repeat1;
+      const progress = node("div", "metric-grid silver-reference-stats");
+      progress.append(metric("要求抽取完成", `${reported(requirements.complete)} / ${reported(requirements.planned)} 任务`, `失败 ${reported(requirements.failed)} · 无记录 ${reported(requirements.missing)} · 非法 ${reported(requirements.invalid)}`),
+        metric("标签阶段完成", `${reported(labels.complete)} / ${reported(labels.planned)}`, `失败 ${reported(labels.failed)} · 无记录 ${reported(labels.missing)} · 非法 ${reported(labels.invalid)}`),
+        metric("已识别标签调用", `${reported(labels.known_unique_calls)} 次`, `其中 ${reported(labels.known_failed_calls)} 次失败；重试仍计调用，不增加预定阶段分母`),
+        metric("主参考 repeat 0", `${reported(primary.complete)} / ${reported(primary.planned)} Query`, `完整标签 ${reported(primary.complete_cells)} / ${reported(primary.planned_cells)} 格；缺失／非法 ${reported(primary.unavailable_cells)} 格`),
+        metric("复核 repeat 1", `${reported(second.complete)} / ${reported(second.planned)} Query`, `完整标签 ${reported(second.complete_cells)} / ${reported(second.planned_cells)} 格；不得替代主参考`),
+        metric("完整方法比较", "不可用", stages.mapping_status === "not_started" ? "映射未启动；没有方法一致性或 F1" : "尚无完整绑定报告；不从部分记录生成指标"));
+      card.append(progress, node("p", "experiment-table-note", `${stages.note} ${stages.stopped_service_errors ? "停止状态与阶段文件摘要已核对；刷新页面不会恢复调用。" : "本页只展示已保存状态，不推断后台进程仍在运行。"}`));
+    } else if (stages?.message) {
+      card.append(node("p", "experiment-table-note", stages.message));
     }
     if (reference.available) {
       const repeat = reference.repeat_check || {};
@@ -689,7 +704,7 @@
       card.append(details);
     }
     if (reference.plan_digest) {
-      card.append(node("p", "experiment-table-note experiment-fingerprint", `参考包 ${reference.packet_id} · ${reference.binding === "frozen_candidate_groups" ? "已匹配主实验方法组" : "按主冻结登记，候选映射待完成"}\n计划摘要 ${reference.plan_digest}${reference.main_freeze_digest ? `\n主冻结 ${reference.main_freeze_digest}` : ""}`));
+      card.append(node("p", "experiment-table-note experiment-fingerprint", `参考包 ${reference.packet_id} · ${reference.binding === "frozen_candidate_groups" ? "已匹配主实验方法组" : "按主冻结登记，尚无候选映射报告"}\n计划摘要 ${reference.plan_digest}${reference.main_freeze_digest ? `\n主冻结 ${reference.main_freeze_digest}` : ""}`));
     }
     return card;
   }

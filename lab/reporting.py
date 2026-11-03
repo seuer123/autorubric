@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -26,6 +27,132 @@ def _digest(value):
 
 def _sealed(value, field):
     return isinstance(value, dict) and value.get(field) == _digest({k: v for k, v in value.items() if k != field})
+
+
+def _silver_stage_progress(packet, plan):
+    """Count existing planned records; never substitute an operator's counts.
+
+    Stopped status requires the same plan and exact file hashes. Record
+    structure/range checks are progress checks, not a second model judgment.
+    """
+    names, entries = set(), []
+    refs = {"H" + str(i + 1) for i in range(plan["requirements_per_task"])}
+    for task in plan["tasks"]:
+        alias = task.get("alias", "")
+        if not re.fullmatch(r"T\d{3}", alias):
+            return {"available": False, "message": "阶段记录缺少合法的计划别名，数量未核验。"}
+        entries.append((f"requirements/{alias}.json", "requirements", 0, task, None))
+        for query in task["queries"]:
+            if not re.fullmatch(r"Q\d{3}", query.get("alias", "")):
+                return {"available": False, "message": "阶段记录缺少合法的计划别名，数量未核验。"}
+            for repeat in (0, 1):
+                entries.append((f"labels/{alias}-{query['alias']}-r{repeat}.json", "labels", repeat, task, query))
+    names = {item[0] for item in entries}
+    if len(names) != len(entries):
+        return {"available": False, "message": "阶段计划含重复记录位置，数量未核验。"}
+    raw, records = {}, {}
+    for name in names:
+        path = packet / name
+        if path.exists() and path.resolve().parent == packet.resolve() / Path(name).parent:
+            try:
+                raw[name] = path.read_bytes()
+                records[name] = json.loads(raw[name])
+            except (ValueError, OSError):
+                records[name] = None
+        elif path.exists():
+            records[name] = None
+    stop, stop_state = None, "not_recorded"
+    stop_path = packet / "execution_status.json"
+    if stop_path.exists():
+        stop_state = "invalid"
+        try:
+            value = _read_json(stop_path) if stop_path.resolve().parent == packet.resolve() else {}
+            hashes = value.get("stage_file_sha256", {})
+            if (value.get("kind") == "model_reference_execution_status" and value.get("status") == "stopped_service_errors"
+                    and value.get("plan_digest") == plan["plan_digest"]
+                    and value.get("main_freeze_digest") == plan.get("main_freeze_digest")
+                    and value.get("model") == plan.get("model") and isinstance(hashes, dict)
+                    and set(hashes) == set(raw) and set(hashes) <= names
+                    and all(hashlib.sha256(raw[name]).hexdigest() == expected for name, expected in hashes.items())):
+                stop, stop_state = value, "verified"
+        except (ValueError, TypeError, AttributeError, OSError):
+            pass
+    frozen = None
+    freeze_path = packet / "requirements_frozen.json"
+    try:
+        if freeze_path.exists() and freeze_path.resolve().parent == packet.resolve():
+            value = _read_json(freeze_path)
+            if _sealed(value, "requirements_digest") and value.get("plan_digest") == plan["plan_digest"]:
+                frozen = value
+    except (ValueError, TypeError, OSError):
+        pass
+    def counts():
+        return dict(planned=0, complete=0, failed=0, interrupted=0, started=0, missing=0, invalid=0)
+    requirements, labels, repeats = counts(), counts(), {0: counts(), 1: counts()}
+    origins = {"requirements": {}, "labels": {}}
+    http500 = 0
+    for name, kind, repeat, task, query in entries:
+        record = records.get(name)
+        targets = [requirements] if kind == "requirements" else [labels, repeats[repeat]]
+        state = "missing" if name not in records else "invalid"
+        phase = "silver_requirements" if kind == "requirements" else "silver_label"
+        valid = (isinstance(record, dict) and record.get("kind") == "model_reference"
+                 and record.get("model") == plan.get("model") and record.get("phase") == phase
+                 and type(record.get("repeat_id")) is int and record["repeat_id"] == repeat
+                 and isinstance(record.get("input_digest"), str) and re.fullmatch(r"[a-f0-9]{64}", record["input_digest"]))
+        if valid:
+            state = {"complete": "complete", "failed": "failed", "interrupted_unresolved": "interrupted", "started": "started"}.get(record.get("status"), "invalid")
+            if state == "complete":
+                answer = record.get("answer")
+                valid_answer = (isinstance(answer, list) and len(answer) == len(refs)
+                                and all(isinstance(item, dict) for item in answer)
+                                and {item.get("reference_id") for item in answer} == refs)
+                if valid_answer and kind == "requirements":
+                    valid_answer = all(item.get("source_id") in task.get("source_catalog", {})
+                                       and all(isinstance(item.get(k), str) and item[k].strip() for k in ("text", "condition", "evidence_needed")) for item in answer)
+                    if frozen:
+                        slot = frozen.get("tasks", {}).get(task["task_id"], {})
+                        valid_answer = valid_answer and slot.get("requirements") == answer and slot.get("input_digest") == record["input_digest"]
+                elif valid_answer:
+                    event_ids = query.get("event_id_map", {})
+                    valid_answer = bool(frozen and task["task_id"] in frozen.get("tasks", {})) and all(
+                        item.get("state") in {"satisfied", "violated", "na", "unknown"}
+                        and isinstance(item.get("reason"), str) and bool(item["reason"].strip())
+                        and isinstance(item.get("evidence"), list)
+                        and all(isinstance(e, str) and e in event_ids for e in item["evidence"])
+                        and (item["state"] not in {"satisfied", "violated"} or bool(item["evidence"])) for item in answer)
+                if not valid_answer:
+                    state = "invalid"
+            attempts = record.get("previous_attempts", []) + [record] if isinstance(record.get("previous_attempts", []), list) else [record]
+            for attempt in attempts:
+                if not isinstance(attempt, dict) or attempt.get("input_digest") != record["input_digest"]:
+                    continue
+                if kind == "labels" and "HTTP 500" in str(attempt.get("error", {}).get("message", "")):
+                    http500 += 1
+                for call in attempt.get("ledger_calls", []):
+                    if isinstance(call, dict) and isinstance(call.get("id"), str) and call.get("phase") == phase and call.get("model") == plan.get("model"):
+                        origins[kind][call["id"]] = call.get("status")
+                cost = attempt.get("cost", {})
+                origin = cost.get("cached_from") or cost.get("call_id") if isinstance(cost, dict) else None
+                if isinstance(origin, str):
+                    origins[kind].setdefault(origin, "complete")
+        for target in targets:
+            target["planned"] += 1
+            target[state] += 1
+    for kind, target in (("requirements", requirements), ("labels", labels)):
+        target.update(known_unique_calls=len(origins[kind]), known_failed_calls=sum(s == "failed" for s in origins[kind].values()))
+    for value in repeats.values():
+        value.update(planned_cells=value["planned"] * len(refs), complete_cells=value["complete"] * len(refs),
+                     unavailable_cells=(value["planned"] - value["complete"]) * len(refs))
+    mapping_dir = packet / "mappings"
+    mapping_recorded = mapping_dir.exists() and mapping_dir.resolve().parent == packet.resolve() and any(mapping_dir.glob("*.json"))
+    mapping_state = "records_present" if mapping_recorded else "scope_registered" if (packet / "candidates_frozen.json").exists() else "not_started"
+    if stop and labels["failed"] + requirements["failed"] == 0:
+        stop_state = "invalid"
+    return {"available": True, "requirements": requirements, "labels": labels, "primary": repeats[0], "repeat1": repeats[1],
+            "stop_record_status": stop_state, "stopped_service_errors": stop_state == "verified", "http500_attempts": http500,
+            "mapping_status": mapping_state, "operator_counts_used": False,
+            "note": "只统计计划内记录并检查结构、引用范围；停止标记另核对阶段文件摘要。缺失或非法主标签不补零、不替换为 repeat 1；未计算方法指标。"}
 
 
 def _silver_reference(root, manifest):
@@ -83,6 +210,18 @@ def _silver_reference(root, manifest):
                               "fixed_denominator": sum(len(t["queries"]) for t in plan_tasks) * plan.get("requirements_per_task", 0)},
                     "message": "银标准流程已登记，报告待完成；缺失结果不显示为 0。"}
             report_path, reference_path = packet / "report.json", packet / "reference_for_metrics.json"
+            if not report_path.exists():
+                stages = _silver_stage_progress(packet, plan)
+                view["stage_progress"] = stages
+                if stages.get("stopped_service_errors"):
+                    service = "强模型服务返回 HTTP 500" if stages.get("http500_attempts") else "强模型服务失败"
+                    incomplete = "主参考不完整，" if stages["primary"]["unavailable_cells"] else ""
+                    mapping = "；映射未启动。" if stages["mapping_status"] == "not_started" else "。"
+                    view.update(status="stopped_service_errors", message=service + "，本轮已停止调用。" + incomplete + "完整比较不可用" + mapping)
+                elif stages.get("stop_record_status") == "invalid":
+                    view.update(status="records_unverified", message="停止记录与计划或阶段文件不一致，执行状态待核验；完整比较不可用。")
+                elif stages.get("labels", {}).get("failed") or stages.get("requirements", {}).get("failed"):
+                    view.update(status="stage_failures", message="已记录参考调用失败；无可用完整比较报告。本页不推断后台仍在运行。")
             if report_path.exists() and group_bound:
                 if (report_path.resolve().parent != packet.resolve() or not reference_path.exists()
                         or reference_path.resolve().parent != packet.resolve()):

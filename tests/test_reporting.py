@@ -213,8 +213,9 @@ class ReportingTests(unittest.TestCase):
         plan = {"kind": "model_reference_plan", "model": "gpt-6-astra", "split": self.plan["split"],
                 "primary_repeat": 0, "requirements_per_task": 5,
                 "main_freeze_digest": self.plan.get("freeze_digest"),
-                "tasks": [{"task_id": "task-0", "source_digest": "frozen-source", "queries": [
-                    {"trajectory_id": "q1"}, {"trajectory_id": "q2"}]}]}
+                "tasks": [{"task_id": "task-0", "alias": "T001", "source_digest": "frozen-source", "source_catalog": {"S1": {"text": "Normative source"}}, "queries": [
+                    {"trajectory_id": "q1", "alias": "Q001", "event_id_map": {"E0001": "e1"}},
+                    {"trajectory_id": "q2", "alias": "Q002", "event_id_map": {"E0001": "e2"}}]}]}
         plan["plan_digest"] = _digest(plan)
         (packet / "plan.json").write_text(json.dumps(plan))
         if not complete:
@@ -333,6 +334,120 @@ class ReportingTests(unittest.TestCase):
         before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.rglob("*") if p.is_file()}
         with patch("socket.socket", side_effect=AssertionError("No network")):
             self.assertTrue(self.report()["selected"]["silver_reference"]["available"])
+        self.assertEqual(before, {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.rglob("*") if p.is_file()})
+
+    def silver_stages(self, *, stopped=True):
+        from lab.reporting import _digest
+        packet = self.silver_packet(test=True, complete=False)
+        plan = json.loads((packet / "plan.json").read_text())
+        records = {}
+        def record(name, phase, repeat, status, call_id):
+            value = {"kind": "model_reference", "model": "gpt-6-astra", "phase": phase, "repeat_id": repeat,
+                     "status": status, "input_digest": _digest(name), "ledger_calls": [{"id": call_id, "phase": phase,
+                         "model": "gpt-6-astra", "status": status}]}
+            if status == "complete":
+                value["cost"] = {"call_id": call_id}
+            else:
+                value["error"] = {"type": "ValueError", "message": "HTTP 500 mock failure"}
+            records[name] = value
+            return value
+        requirement = record("requirements/T001.json", "silver_requirements", 0, "complete", "req-call")
+        requirement["answer"] = [{"reference_id": "H" + str(i), "text": "Requirement " + str(i), "source_id": "S1",
+                                   "condition": "When applicable", "evidence_needed": "Visible event"} for i in range(1, 6)]
+        frozen = {"plan_digest": plan["plan_digest"], "tasks": {"task-0": {"requirements": requirement["answer"], "input_digest": requirement["input_digest"]}}}
+        frozen["requirements_digest"] = _digest(frozen)
+        (packet / "requirements_frozen.json").write_text(json.dumps(frozen))
+        for query in (1, 2):
+            for repeat in (0, 1):
+                name = f"labels/T001-Q{query:03d}-r{repeat}.json"
+                label = record(name, "silver_label", repeat, "complete" if query == 1 else "failed", f"label-{query}-{repeat}")
+                if query == 1:
+                    label["answer"] = [{"reference_id": "H" + str(i), "state": "satisfied", "evidence": ["E0001"], "reason": "Mock only"} for i in range(1, 6)]
+                elif repeat == 0:
+                    earlier = copy.deepcopy(label)
+                    earlier["ledger_calls"][0]["id"] = "label-earlier-attempt"
+                    label["previous_attempts"] = [earlier]
+        for name, value in records.items():
+            (packet / name).parent.mkdir(exist_ok=True)
+            (packet / name).write_text(json.dumps(value))
+        if stopped:
+            status = {"kind": "model_reference_execution_status", "status": "stopped_service_errors", "model": "gpt-6-astra",
+                      "plan_digest": plan["plan_digest"], "main_freeze_digest": plan["main_freeze_digest"],
+                      "actual_counts": {"label_stages_complete": 999, "primary_cells_complete": 999},
+                      "stage_file_sha256": {name: hashlib.sha256((packet / name).read_bytes()).hexdigest() for name in records}}
+            (packet / "execution_status.json").write_text(json.dumps(status))
+        return packet
+
+    def test_stopped_reference_counts_records_not_operator_claims_and_never_emits_metrics(self):
+        self.silver_stages()
+        reference = self.report()["selected"]["silver_reference"]
+        stages = reference["stage_progress"]
+        self.assertEqual(reference["status"], "stopped_service_errors")
+        self.assertEqual(stages["requirements"]["complete"], 1)
+        self.assertEqual(stages["labels"]["planned"], 4)
+        self.assertEqual(stages["labels"]["complete"], 2)
+        self.assertEqual(stages["labels"]["failed"], 2)
+        self.assertEqual(stages["labels"]["known_unique_calls"], 5)
+        self.assertEqual(stages["labels"]["known_failed_calls"], 3)
+        self.assertEqual(stages["primary"]["complete_cells"], 5)
+        self.assertEqual(stages["primary"]["unavailable_cells"], 5)
+        self.assertEqual(stages["mapping_status"], "not_started")
+        self.assertFalse(reference["available"])
+        self.assertFalse(stages["operator_counts_used"])
+        self.assertNotIn("groups", reference)
+        self.assertNotIn("repeat_check", reference)
+
+    def test_stop_record_wrong_plan_or_changed_stage_cannot_claim_verified_stop(self):
+        packet = self.silver_stages()
+        path = packet / "execution_status.json"
+        original = json.loads(path.read_text())
+        changed = copy.deepcopy(original)
+        changed["plan_digest"] = "foreign-plan"
+        path.write_text(json.dumps(changed))
+        reference = self.report()["selected"]["silver_reference"]
+        self.assertEqual(reference["status"], "records_unverified")
+        self.assertFalse(reference["stage_progress"]["stopped_service_errors"])
+        path.write_text(json.dumps(original))
+        label_path = packet / "labels/T001-Q001-r0.json"
+        label_path.write_text(label_path.read_text() + "\n")
+        self.assertEqual(self.report()["selected"]["silver_reference"]["status"], "records_unverified")
+
+    def test_missing_or_malformed_stage_is_not_filled_with_zero_or_repeat1(self):
+        packet = self.silver_stages(stopped=False)
+        (packet / "labels/T001-Q001-r0.json").unlink()
+        path = packet / "labels/T001-Q002-r0.json"
+        label = json.loads(path.read_text())
+        label["repeat_id"] = 1
+        path.write_text(json.dumps(label))
+        reference = self.report()["selected"]["silver_reference"]
+        primary = reference["stage_progress"]["primary"]
+        self.assertEqual(primary["planned"], 2)
+        self.assertEqual(primary["missing"], 1)
+        self.assertEqual(primary["invalid"], 1)
+        self.assertEqual(primary["complete"], 0)
+        self.assertEqual(primary["unavailable_cells"], 10)
+        self.assertFalse(reference["available"])
+        self.assertNotIn("groups", reference)
+
+    def test_unplanned_stages_do_not_inflate_counts_and_no_stop_inferred_from_failures(self):
+        packet = self.silver_stages(stopped=False)
+        (packet / "labels/T999-Q001-r0.json").write_text((packet / "labels/T001-Q001-r0.json").read_text())
+        reference = self.report()["selected"]["silver_reference"]
+        self.assertEqual(reference["status"], "stage_failures")
+        self.assertEqual(reference["stage_progress"]["labels"]["planned"], 4)
+        self.assertEqual(reference["stage_progress"]["labels"]["complete"], 2)
+        self.assertFalse(reference["stage_progress"]["stopped_service_errors"])
+
+    def test_stage_reader_is_readonly_and_rejects_invalid_label_evidence(self):
+        packet = self.silver_stages(stopped=False)
+        path = packet / "labels/T001-Q001-r0.json"
+        value = json.loads(path.read_text())
+        value["answer"][0]["evidence"] = ["FOREIGN_EVENT"]
+        path.write_text(json.dumps(value))
+        before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.rglob("*") if p.is_file()}
+        with patch("socket.socket", side_effect=AssertionError("No network")):
+            stages = self.report()["selected"]["silver_reference"]["stage_progress"]
+        self.assertEqual(stages["primary"]["invalid"], 1)
         self.assertEqual(before, {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.rglob("*") if p.is_file()})
 
 
