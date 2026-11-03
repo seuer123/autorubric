@@ -1,0 +1,759 @@
+"use strict";
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    status: null, summaries: [], task: null, trajectoryId: null,
+    selection: null, rubrics: [], rubricId: null, runs: [], runId: null,
+    tab: "data", busy: false, loadVersion: 0, newRubrics: new Set(), newRuns: new Set(),
+  };
+  const methods = {
+    rules: { name: "仅任务规则", description: "不选择支持轨迹，作为仅依赖任务说明与规则的对照。" },
+    random: { name: "随机选择", description: "按固定随机种子选择预算内的完整支持轨迹，作为选样对照。" },
+    coverage: { name: "状态与路径覆盖", description: "覆盖要求对应的判断状态与执行路径；与关系方法读取同一组弱标注。" },
+    relations: { name: "要求关系选择", description: "兼顾要求覆盖、正反对照和合法替代关系；关系两端同时被选中才计算关系收益。" },
+    prompt: { name: "模型提示选样", description: "调用模型选择完整支持集合，作为强提示对照；费用计入本地预算，超出输入预算时报告失败，不自动换用其他选择器。" },
+  };
+  const states = {
+    satisfied: { name: "满足", tone: "success" }, violated: { name: "违反", tone: "danger" },
+    na: { name: "不适用", tone: "neutral" }, unknown: { name: "证据不足", tone: "warning" },
+  };
+  const roleNames = { user: "用户", assistant: "智能体", tool: "工具返回", system: "系统", environment: "环境" };
+  const featureNames = {
+    requirements: "要求覆盖", requirement: "要求覆盖", requirement_coverage: "要求覆盖",
+    contrast: "正反关系", contrasts: "正反关系", contrast_coverage: "正反关系覆盖",
+    alternative: "合法替代", alternatives: "合法替代", alternative_coverage: "合法替代覆盖",
+    states: "状态覆盖", state: "状态覆盖", paths: "路径覆盖", path: "路径覆盖",
+    state_path: "状态与路径", relation: "要求关系", relations: "要求关系", score: "覆盖收益",
+    positive_negative: "正反对照", legal_alternative: "合法替代", requirement_id: "对应要求",
+    source: "来源", evidence: "证据",
+  };
+
+  function node(tag, className, text) {
+    const value = document.createElement(tag);
+    if (className) value.className = className;
+    if (text !== undefined && text !== null) value.textContent = String(text);
+    return value;
+  }
+  function replace(container, ...children) {
+    container.replaceChildren(...children.filter(Boolean));
+  }
+  function textValue(value) {
+    if (value === undefined || value === null || value === "") return "未提供";
+    if (typeof value === "string") return value;
+    return JSON.stringify(value, null, 2);
+  }
+  function number(value, decimals = 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed.toLocaleString("zh-CN", { maximumFractionDigits: decimals }) : "—";
+  }
+  function date(value) {
+    if (!value) return "时间未记录";
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString("zh-CN", { hour12: false });
+  }
+  function badge(text, tone = "neutral") { return node("span", `badge ${tone}`, text); }
+  function button(text, className, callback) {
+    const element = node("button", `button ${className}`, text);
+    element.type = "button";
+    if (callback) element.addEventListener("click", callback);
+    return element;
+  }
+  function empty(title, description) {
+    const element = node("div", "empty");
+    element.append(node("h4", "", title), node("p", "", description));
+    return element;
+  }
+  function details(label, content) {
+    const element = node("details", "details");
+    element.append(node("summary", "", label), content);
+    return element;
+  }
+  function pre(value) { return node("pre", "pre", textValue(value)); }
+  function linkedSource(url, label) {
+    if (typeof url !== "string") return null;
+    try {
+      const parsed = new URL(url);
+      if (!["https:", "http:"].includes(parsed.protocol)) return null;
+      const link = node("a", "", label);
+      link.href = parsed.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      return link;
+    } catch (_) { return null; }
+  }
+  function notice(message, tone = "success") {
+    $("notice").textContent = message;
+    $("notice").className = `notice ${tone}`;
+    $("notice").hidden = !message;
+    $("notice").setAttribute("role", tone === "error" ? "alert" : "status");
+  }
+  async function api(path, body) {
+    let response;
+    try {
+      response = await fetch(path, body === undefined ? { headers: { Accept: "application/json" }, cache: "no-store" } : {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
+      });
+    } catch (_) {
+      throw new Error("无法连接本地服务。请确认服务仍在运行，然后点击“刷新数据与状态”。");
+    }
+    let result;
+    try { result = await response.json(); } catch (_) {
+      throw new Error(`服务返回了无法读取的数据（HTTP ${response.status}）。请检查本地服务日志后重试。`);
+    }
+    if (!response.ok || !result || result.error) {
+      throw new Error(result?.message || `请求未完成（HTTP ${response.status}）。`);
+    }
+    return result;
+  }
+  async function refreshStatus() {
+    state.status = await api("/api/status");
+    renderStatus();
+  }
+  function isFixture() { return state.task?.provenance?.kind === "fixture"; }
+  function liveAvailable() { return Boolean(state.status?.live_configured); }
+  function trajectories(role) { return (state.task?.trajectories || []).filter((item) => !role || item.role === role); }
+  function hasFeatures() {
+    const supports = trajectories("support");
+    return Boolean(state.task?.requirements?.length && supports.length && supports.every((item) => Object.keys(item.features || {}).length));
+  }
+  function currentRubric() { return state.rubrics.find((item) => item.id === state.rubricId); }
+  function evaluateRubric() { return state.rubrics.find((item) => item.id === $("evaluation-rubric").value); }
+  function currentRun() { return state.runs.find((item) => item.id === state.runId); }
+  function config() {
+    const budget = Number($("selection-budget").value);
+    const seed = Number($("selection-seed").value);
+    if (!Number.isSafeInteger(budget) || budget < 100 || budget > 2000000) throw new Error("请输入 100–2,000,000 之间的整数输入预算。");
+    if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("随机种子必须是大于或等于 0 的整数。");
+    return { task_id: state.task.id, method: $("selection-method").value, budget, seed };
+  }
+  function origin(item, kind) {
+    if (item.mode === "fixture") return { text: "人工示例 · 仅验证流程", tone: "warning" };
+    if (item.cached || item.cache_hit || item.cost?.cached || item.cost?.cache_hit) return { text: "模型 API · 缓存命中", tone: "query" };
+    const newlyCreated = kind === "rubric" ? state.newRubrics.has(item.id) : state.newRuns.has(item.id);
+    return { text: newlyCreated ? "模型 API · 本次生成" : "模型 API 历史回放 · 无新调用", tone: newlyCreated ? "success" : "query" };
+  }
+  function setBusy(busy, message = "正在处理…") {
+    state.busy = busy;
+    $("busy-notice").hidden = !busy;
+    $("busy-text").textContent = message;
+    updateControls();
+  }
+  async function action(message, operation) {
+    if (state.busy) return;
+    notice("");
+    setBusy(true, message);
+    try { await operation(); }
+    catch (error) {
+      if (state.task) $("task-select").value = state.task.id;
+      notice(error.message || String(error), "error");
+    }
+    finally {
+      try { await refreshStatus(); } catch (_) { /* Keep the meaningful operation error visible. */ }
+      setBusy(false);
+    }
+  }
+
+  function renderStatus() {
+    const status = state.status;
+    $("connection-badge").className = `badge ${status ? (liveAvailable() ? "success" : "neutral") : "danger"}`;
+    $("connection-badge").textContent = status ? (liveAvailable() ? "模型 API 可用" : "本地浏览模式") : "服务未连接";
+    const entries = status ? [
+      ["模型配置", liveAvailable() ? "已配置" : "未就绪"],
+      ["模型", status.model || "未指定"],
+      ["调用上限", `$${number(status.budget_usd, 4)}`],
+      ["已计费用", `$${number(status.spent_usd, 4)}`],
+    ] : [["服务", "无法读取状态"]];
+    replace($("runtime-status"), ...entries.flatMap(([key, value]) => [node("dt", "", key), node("dd", "", value)]));
+    updateControls();
+  }
+  function renderTaskMenu() {
+    replace($("task-select"));
+    if (!state.summaries.length) {
+      const option = node("option", "", "暂无任务，请导入规范 JSON");
+      option.value = "";
+      $("task-select").append(option);
+      return;
+    }
+    for (const task of state.summaries) {
+      const option = node("option", "", task.title || task.id);
+      option.value = task.id;
+      $("task-select").append(option);
+    }
+    if (state.task) $("task-select").value = state.task.id;
+  }
+  function renderTaskSidebar() {
+    const task = state.task;
+    if (!task) {
+      replace($("task-meta"));
+      replace($("source-card"), node("h3", "", "尚未选择任务"), node("p", "", "导入公开轨迹或选择内置人工示例开始。"));
+      return;
+    }
+    const splitNames = { dev: "开发任务", test: "测试任务", demo: "演示任务" };
+    replace($("task-meta"), badge(task.domain || "未分类"), badge(splitNames[task.split] || task.split || "未分组"), badge(`${trajectories("support").length} 支持`, "support"), badge(`${trajectories("query").length} 被评`, "query"));
+    const provenance = task.provenance || {};
+    const isPublic = provenance.kind === "public";
+    $("source-card").className = `source-card${isFixture() ? " fixture" : ""}`;
+    replace($("source-card"), node("h3", "", isFixture() ? "人工示例 · 仅验证流程" : isPublic ? "公开数据 · 来源可追溯" : "用户导入 · 来源待核验"),
+      node("p", "", isFixture() ? "这里的人工轨迹与确定性准则用于演示数据流，不是实证实验结果。" : "新准则生成与新轨迹评价需要模型 API。已保存版本可直接回放，不发起新调用。"));
+    if (provenance.notes) $("source-card").append(node("p", "", textValue(provenance.notes)));
+    if (provenance.revision) $("source-card").append(node("p", "", `数据版本：${provenance.revision}`));
+    const link = linkedSource(provenance.source_url, "查看数据来源 ↗");
+    if (link) $("source-card").append(link);
+    $("workspace-title").textContent = task.title || task.id;
+  }
+  function renderContext() {
+    const task = state.task;
+    if (!task) { replace($("task-context"), empty("选择一项任务", "数据载入后，可以查看任务规则、支持轨迹与独立被评轨迹。")); return; }
+    const card = node("section", "card context-card");
+    const body = node("div", "card-body");
+    const heading = node("div", "context-head");
+    heading.append(node("h4", "", "可见任务目标"), badge(task.id));
+    const goal = node("div");
+    goal.append(heading, node("p", "goal prose", textValue(task.goal)));
+    body.append(goal);
+    body.append(details("任务政策与工具说明", (() => {
+      const block = node("div");
+      block.append(node("p", "prose small", textValue(task.policy)));
+      if (task.tools?.length) block.append(details(`工具说明 · ${task.tools.length} 项`, pre(task.tools)));
+      return block;
+    })()));
+    const requirementList = node("ul", "requirements-list");
+    for (const requirement of task.requirements || []) {
+      const item = node("li", "requirement-item");
+      item.append(node("strong", "", `${requirement.id} · ${requirement.text || "未命名要求"}`));
+      for (const [label, value] of [["依据", requirement.source], ["适用条件", requirement.condition], ["所需证据", requirement.evidence_needed]]) {
+        if (value) item.append(node("p", "muted", `${label}：${textValue(value)}`));
+      }
+      requirementList.append(item);
+    }
+    body.append(details(`候选要求 · ${(task.requirements || []).length} 项`, requirementList.childElementCount ? requirementList : node("p", "muted small", "尚未提取候选要求。可以先浏览原始记录；配置模型后在“预算选样”中预处理。")));
+    card.append(body);
+    replace($("task-context"), card);
+  }
+  function renderTrajectoryList() {
+    const list = $("trajectory-list");
+    replace(list);
+    $("trajectory-total").textContent = `${trajectories().length} 条`;
+    for (const role of ["support", "query"]) {
+      const group = trajectories(role);
+      list.append(node("div", "trajectory-group-label", role === "support" ? `支持轨迹 · 参与生成 (${group.length})` : `被评轨迹 · 独立保留 (${group.length})`));
+      if (!group.length) list.append(node("p", "muted small", "暂无此类轨迹"));
+      for (const trajectory of group) {
+        const item = node("button", `trajectory-button${trajectory.id === state.trajectoryId ? " active" : ""}${role === "query" ? " is-query" : ""}`);
+        item.type = "button";
+        item.setAttribute("aria-pressed", trajectory.id === state.trajectoryId ? "true" : "false");
+        item.append(node("div", "trajectory-id", trajectory.id), node("div", "trajectory-model", trajectory.model || "模型未记录"));
+        const caption = node("div", "trajectory-caption");
+        caption.append(badge(role === "support" ? "Support" : "Query", role), node("span", "", `${(trajectory.steps || []).length} 条记录`));
+        item.append(caption);
+        item.addEventListener("click", () => {
+          state.trajectoryId = trajectory.id;
+          renderTrajectoryList();
+          renderDataTimeline();
+        });
+        list.append(item);
+      }
+    }
+  }
+  function renderTimeline(trajectory, container, header, highlighted = []) {
+    replace(container);
+    replace(header);
+    if (!trajectory) {
+      header.append(node("h4", "", "执行时间线"));
+      container.append(empty("选择一条轨迹", "按消息、工具调用与返回结果查看执行过程。"));
+      return;
+    }
+    const title = node("div");
+    title.append(node("h4", "", trajectory.id), node("p", "", trajectory.model || "模型未记录"));
+    header.append(title, badge(trajectory.role === "query" ? "Query · 不参与生成" : "Support · 可参与生成", trajectory.role));
+    const timeline = node("ol", "timeline");
+    const highlightedIds = new Set(highlighted.map(String));
+    for (const [index, step] of (trajectory.steps || []).entries()) {
+      const id = String(step.id ?? index);
+      const role = step.role || "environment";
+      const row = node("li", `step ${["tool", "user", "assistant"].includes(role) ? role : "environment"}${highlightedIds.has(id) ? " highlight" : ""}`);
+      row.dataset.stepId = id;
+      const top = node("div", "step-top");
+      top.append(node("span", "step-label", `${roleNames[role] || role}${step.tool_name ? ` · ${step.tool_name}` : ""}`), node("span", "step-id", id));
+      row.append(top);
+      if (step.content !== undefined && step.content !== null && step.content !== "") row.append(node("div", "step-content", textValue(step.content)));
+      if (step.arguments !== undefined && step.arguments !== null) {
+        const block = details("调用参数", pre(step.arguments));
+        block.open = true;
+        row.append(block);
+      }
+      if (step.result !== undefined && step.result !== null) {
+        const block = details("工具结果", pre(step.result));
+        block.open = true;
+        row.append(block);
+      }
+      if (step.content === undefined && step.arguments === undefined && step.result === undefined) row.append(node("p", "muted small", "此条记录未提供消息内容。"));
+      timeline.append(row);
+    }
+    container.append(timeline.childElementCount ? timeline : empty("暂无消息", "此轨迹没有可展示的执行消息。"));
+    if (trajectory.role === "support" && Object.keys(trajectory.features || {}).length) {
+      container.append(details("查看选样弱标注（未经独立核验）", pre(trajectory.features)));
+    }
+  }
+  function renderDataTimeline() {
+    renderTimeline(trajectories().find((item) => item.id === state.trajectoryId), $("timeline-container"), $("timeline-header"));
+  }
+  function metric(label, value, description) {
+    const element = node("div", "metric");
+    element.append(node("div", "metric-label", label), node("div", "metric-value", value), node("p", "metric-description", description));
+    return element;
+  }
+  function selectionIds(record) {
+    return record.added_ids || record.candidate_ids || record.ids || record.selected_ids || record.added || [];
+  }
+  function explainTrace(record) {
+    if (typeof record === "string") return record;
+    if (record.reason || record.explanation) return textValue(record.reason || record.explanation);
+    const pieces = [];
+    const ids = selectionIds(record);
+    if (Array.isArray(ids) && ids.length) pieces.push(`加入 ${ids.join(" + ")}`);
+    const gain = record.gain ?? record.marginal_gain ?? record.utility_gain;
+    const cost = record.cost ?? record.token_cost ?? record.added_tokens ?? record.incremental_tokens;
+    if (gain !== undefined) pieces.push(`新增覆盖收益 ${number(gain, 4)}`);
+    if (cost !== undefined && typeof cost !== "object") pieces.push(`新增输入估计 ${number(cost)} token`);
+    const ratio = record.ratio ?? record.gain_per_token;
+    if (ratio !== undefined) pieces.push(`收益 / 长度 ${number(ratio, 6)}`);
+    return pieces.length ? pieces.join(" · ") : "选样记录见下方原始字段。";
+  }
+  function relationSummary(relation) {
+    if (typeof relation === "string") return relation;
+    const id = relation.requirement_id || relation.requirement || "未命名要求";
+    const type = relation.type || relation.kind || "关系";
+    const ids = relation.trajectory_ids || relation.pair || relation.ids || relation.endpoints || [];
+    const name = featureNames[type] || type;
+    return `${id} · ${name}${Array.isArray(ids) && ids.length ? ` · ${ids.join(" ↔ ")}` : ""}`;
+  }
+  function renderSelection() {
+    const result = state.selection;
+    const container = $("selection-result");
+    if (!result) {
+      replace(container, empty("尚未计算选样", "选择方法与输入预算后，查看完整轨迹集合、覆盖信息和逐轮选择记录。"));
+      return;
+    }
+    const metrics = node("div", "metric-grid");
+    metrics.append(metric("选中完整轨迹", `${(result.selected_ids || []).length} 条`, methods[result.method]?.name || result.method), metric("输入长度估计", number(result.estimated_tokens), "保守估计 · 非供应商精确计费"), metric("预算使用", Number(result.budget) > 0 ? `${number(100 * Number(result.estimated_tokens || 0) / Number(result.budget), 1)}%` : "—", `预算 ${number(result.budget)} token`));
+    replace(container, metrics);
+    container.append(node("div", "info-block", "这里的覆盖收益用于选择生成材料，不是对智能体的质量评分；某要求被观察到违规，也属于该要求的可见证据。"));
+    const grid = node("div", "selection-grid");
+    const selected = node("section", "card");
+    const header = node("div", "card-header");
+    header.append(node("h4", "", "所选支持轨迹"), badge("弱标注 · 非参考真值"));
+    selected.append(header);
+    if (!(result.selected_ids || []).length) selected.append(node("div", "card-body muted small", result.method === "rules" ? "本次仅使用任务规则，不加入支持轨迹。" : "当前预算或可用信息下未选入轨迹。可检查预算、日志长度和弱标注。"));
+    for (const id of result.selected_ids || []) {
+      const trajectory = trajectories("support").find((item) => item.id === id);
+      const item = node("div", "selected-item");
+      const top = node("div", "item-head");
+      top.append(node("strong", "", id), button("查看轨迹", "quiet small", () => openTrajectory(id)));
+      item.append(top, node("p", "", trajectory?.model || "模型未记录"));
+      const matching = (Array.isArray(result.trace) ? result.trace : []).find((entry) => {
+        const ids = selectionIds(entry);
+        return Array.isArray(ids) && ids.includes(id);
+      });
+      item.append(node("p", "", matching ? explainTrace(matching) : (result.method === "random" ? "按指定随机种子与预算选入；无质量排序含义。" : "由当前选择方法选入，完整过程见下方选样记录。")));
+      if (trajectory?.features) {
+        const chips = node("div", "chips");
+        for (const [requirement, feature] of Object.entries(trajectory.features)) {
+          const info = states[feature.state] || { name: feature.state || "未标注", tone: "neutral" };
+          chips.append(badge(`${requirement} · ${info.name}`, info.tone));
+        }
+        item.append(chips);
+      }
+      selected.append(item);
+    }
+    const coverage = node("section", "card");
+    const coverageHeader = node("div", "card-header");
+    coverageHeader.append(node("h4", "", "覆盖与关系"));
+    coverage.append(coverageHeader);
+    const body = node("div", "card-body");
+    const list = node("ul", "mini-list");
+    if (result.coverage && typeof result.coverage === "object") {
+      for (const [key, value] of Object.entries(result.coverage)) {
+        const entry = node("li");
+        const description = value && typeof value === "object" && Object.hasOwn(value, "covered") && Object.hasOwn(value, "total")
+          ? `${number(value.covered)} / ${number(value.total)} 项${Number.isFinite(value.ratio) ? ` · ${number(value.ratio * 100, 1)}%` : ""}${Number(value.total) === 0 ? " · 无可用关系或类别" : ""}`
+          : textValue(value);
+        entry.append(node("strong", "", featureNames[key] || key), node("p", "muted prose", description));
+        list.append(entry);
+      }
+    }
+    body.append(list.childElementCount ? list : node("p", "muted small", "该方法未返回覆盖细项。"));
+    const relations = Array.isArray(result.relations) ? result.relations : Object.values(result.relations || {});
+    if (relations.length) {
+      const relationList = node("ul", "mini-list");
+      for (const relation of relations) {
+        const entry = node("li", "", relationSummary(relation));
+        entry.append(details("关系原始记录", pre(relation)));
+        relationList.append(entry);
+      }
+      body.append(details(`关系记录 · ${relations.length} 项`, relationList));
+    }
+    coverage.append(body);
+    grid.append(selected, coverage);
+    container.append(grid);
+    const traceCard = node("section", "card trace-card");
+    const traceHeader = node("div", "card-header");
+    traceHeader.append(node("h4", "", "逐轮选样记录"));
+    traceCard.append(traceHeader);
+    const trace = Array.isArray(result.trace) ? result.trace : [];
+    for (const [index, record] of trace.entries()) {
+      const row = node("div", "trace-row");
+      row.append(node("h5", "", `第 ${index + 1} 步`), node("p", "", explainTrace(record)), details("查看记录字段", pre(record)));
+      traceCard.append(row);
+    }
+    if (!trace.length) traceCard.append(node("div", "card-body muted small", "本次没有逐轮选择记录。"));
+    container.append(traceCard);
+    if (result.stop_reason || result.feature_source) container.append(details("估计口径与来源", pre({ stop_reason: result.stop_reason, feature_source: result.feature_source, token_estimator: result.token_estimator || result.estimator || "UTF-8 字节保守估计，非供应商精确 token 数" })));
+  }
+  function renderGenerationConfig() {
+    const method = $("selection-method").value;
+    $("method-description").textContent = methods[method]?.description || "";
+    $("generation-config").textContent = `${methods[method]?.name || method} · 输入预算 ${number($("selection-budget").value)} token · 随机种子 ${$("selection-seed").value || "0"}`;
+    const mode = $("generation-mode").value;
+    let explanation = mode === "fixture"
+      ? "确定性人工示例，不调用模型；结果仅用于检查流程与界面。"
+      : "调用配置的模型生成准则；服务器保存选样材料，并冻结生成版本。实际调用受本地费用上限约束。";
+    if (["coverage", "relations", "prompt"].includes(method) && !hasFeatures()) {
+      explanation += " 当前支持弱标注尚未齐备，请到“预算选样”完成预处理，或选择仅任务规则、随机方法。";
+    }
+    $("generation-explanation").textContent = explanation;
+    $("features-status").textContent = hasFeatures() ? "全部支持轨迹已有弱标注" : "支持弱标注尚未齐备；可先选择规则或随机方法";
+  }
+  function renderRubrics() {
+    const versions = $("rubric-versions");
+    replace(versions);
+    for (const [index, rubric] of state.rubrics.entries()) {
+      const item = node("button", `version-button${rubric.id === state.rubricId ? " active" : ""}`);
+      item.type = "button";
+      const source = origin(rubric, "rubric");
+      item.append(node("strong", "", `版本 ${index + 1} · ${methods[rubric.method]?.name || rubric.method || "准则"}`), node("small", "", date(rubric.created_at)), node("small", "", source.text));
+      item.addEventListener("click", () => {
+        state.rubricId = rubric.id;
+        if (rubric.frozen) $("evaluation-rubric").value = rubric.id;
+        renderRubrics(); updateControls();
+      });
+      versions.append(item);
+    }
+    const container = $("rubric-detail");
+    const rubric = currentRubric();
+    if (!rubric) {
+      replace(container, empty("尚无冻结准则", isFixture() ? "可以先运行人工示例验证完整流程，或在配置模型后生成真实版本。" : "公开数据需要模型 API 生成准则。未配置时可浏览与导出数据。"));
+      return;
+    }
+    const heading = node("div", "rubric-heading");
+    const name = node("div");
+    name.append(node("h4", "", `准则 ${rubric.id}`), node("p", "", `支持轨迹：${(rubric.selection?.selected_ids || []).join("、") || "仅任务规则"}`));
+    const chips = node("div", "chips");
+    const source = origin(rubric, "rubric");
+    chips.append(badge(rubric.frozen ? "已冻结" : "尚未冻结", rubric.frozen ? "success" : "warning"), badge(source.text, source.tone));
+    heading.append(name, chips);
+    replace(container, heading);
+    if (rubric.mode === "fixture") container.append(node("p", "inline-warning", "人工示例 · 以下准则为流程演示，不是模型生成效果或研究结论。"));
+    else container.append(node("p", "info-block", `${rubric.model ? `生成模型：${rubric.model}。` : ""}真实模型输出仍需独立参考标注核验；页面展示的是生成与冻结记录，不是方法有效性结论。`));
+    const criteria = node("div", "criteria-list");
+    for (const criterion of rubric.criteria || []) {
+      const card = node("section", "card criterion-card");
+      const top = node("div", "criterion-top");
+      top.append(badge(criterion.id), badge(`要求 ${criterion.requirement_id || "未关联"}`, "support"));
+      card.append(top, node("h4", "", criterion.text || "未提供准则描述"));
+      const definitions = node("dl", "definition-grid");
+      for (const [label, value] of [["规则来源", criterion.source], ["适用条件", criterion.condition], ["所需证据", criterion.evidence_needed]]) {
+        definitions.append(node("dt", "", label), node("dd", "", textValue(value)));
+      }
+      card.append(definitions);
+      const rules = node("div", "rule-block");
+      rules.append(node("div", "muted small", "判断规则"));
+      if (criterion.decision_rules && typeof criterion.decision_rules === "object" && !Array.isArray(criterion.decision_rules)) {
+        const ruleList = node("dl", "definition-grid");
+        for (const [key, value] of Object.entries(criterion.decision_rules)) ruleList.append(node("dt", "", states[key]?.name || key), node("dd", "", textValue(value)));
+        rules.append(ruleList);
+      } else rules.append(node("p", "prose small", textValue(criterion.decision_rules)));
+      card.append(rules);
+      criteria.append(card);
+    }
+    container.append(criteria.childElementCount ? criteria : empty("该版本没有准则条目", "请检查生成记录。空准则不能证明任务评价有效。"));
+    if (rubric.cost !== undefined) container.append(details("成本与调用记录", pre(rubric.cost)));
+    if (rubric.selection) container.append(details("本版本选样快照", pre(rubric.selection)));
+  }
+  function renderEvaluationControls() {
+    const previousRubric = $("evaluation-rubric").value;
+    const previousQuery = $("evaluation-query").value;
+    replace($("evaluation-rubric"));
+    replace($("evaluation-query"));
+    const available = state.rubrics.filter((item) => item.frozen);
+    if (!available.length) {
+      const option = node("option", "", "请先生成并冻结准则"); option.value = ""; $("evaluation-rubric").append(option);
+    }
+    for (const [index, rubric] of available.entries()) {
+      const option = node("option", "", `版本 ${index + 1} · ${methods[rubric.method]?.name || rubric.method} · ${rubric.mode === "fixture" ? "人工示例" : "模型 API"}`);
+      option.value = rubric.id; $("evaluation-rubric").append(option);
+    }
+    if (available.some((item) => item.id === previousRubric)) $("evaluation-rubric").value = previousRubric;
+    else if (available.length) $("evaluation-rubric").value = available[available.length - 1].id;
+    const queries = trajectories("query");
+    if (!queries.length) {
+      const option = node("option", "", "没有独立被评轨迹"); option.value = ""; $("evaluation-query").append(option);
+    }
+    for (const trajectory of queries) {
+      const option = node("option", "", `${trajectory.id} · ${trajectory.model || "模型未记录"}`);
+      option.value = trajectory.id; $("evaluation-query").append(option);
+    }
+    if (queries.some((item) => item.id === previousQuery)) $("evaluation-query").value = previousQuery;
+    updateControls();
+  }
+  function evidenceIds(evidence) {
+    if (!Array.isArray(evidence)) return evidence ? [String(evidence)] : [];
+    return evidence.map((item) => typeof item === "string" || typeof item === "number" ? String(item) : String(item.step_id || item.id || "")).filter(Boolean);
+  }
+  function renderEvaluation() {
+    replace($("evaluation-history"));
+    for (const [index, run] of state.runs.entries()) {
+      const item = node("button", `version-button${run.id === state.runId ? " active" : ""}`);
+      item.type = "button";
+      item.append(node("strong", "", `记录 ${index + 1} · ${run.trajectory_id}`), node("small", "", origin(run, "run").text));
+      item.addEventListener("click", () => {
+        state.runId = run.id;
+        $("evaluation-rubric").value = run.rubric_id;
+        $("evaluation-query").value = run.trajectory_id;
+        renderEvaluation(); updateControls();
+      });
+      $("evaluation-history").append(item);
+    }
+    const container = $("evaluation-result");
+    const run = currentRun();
+    if (!run) {
+      replace(container, empty("尚无评价记录", "选择冻结准则和独立被评轨迹后，逐项查看结论及对应证据。"));
+      $("evaluation-evidence").hidden = true;
+      return;
+    }
+    const rubric = state.rubrics.find((item) => item.id === run.rubric_id);
+    const query = trajectories("query").find((item) => item.id === run.trajectory_id);
+    const heading = node("div", "result-heading");
+    const title = node("div");
+    title.append(node("h4", "", `被评轨迹：${run.trajectory_id}`), node("p", "", `冻结准则 ${run.rubric_id} · 评价记录 ${run.id}`));
+    const source = origin(run, "run");
+    heading.append(title, badge(source.text, source.tone));
+    replace(container, heading);
+    if (run.mode === "fixture") container.append(node("p", "inline-warning", "人工示例 · 这些判断用于验证流程，不能作为模型能力或方法效果的证据。"));
+    const judgments = Array.isArray(run.judgments) ? run.judgments : [];
+    const counts = node("div", "state-counts");
+    for (const [key, info] of Object.entries(states)) counts.append(badge(`${info.name} ${judgments.filter((item) => item.state === key).length}`, info.tone));
+    container.append(counts);
+    const list = node("div", "criteria-list");
+    for (const judgment of judgments) {
+      const info = states[judgment.state] || { name: "未知输出状态", tone: "warning" };
+      const criterion = rubric?.criteria?.find((item) => item.id === judgment.criterion_id);
+      const card = node("section", `card judgment-card ${Object.hasOwn(states, judgment.state) ? judgment.state : "unknown"}`);
+      const top = node("div", "item-head");
+      top.append(node("strong", "", `${judgment.criterion_id} · ${criterion?.text || "准则描述未载入"}`), badge(info.name, info.tone));
+      card.append(top, node("p", "", judgment.reason || "未提供判断理由"));
+      const evidence = evidenceIds(judgment.evidence);
+      const evidenceRow = node("div", "evidence-links");
+      evidenceRow.append(node("span", "", evidence.length ? "定位证据" : "未引用证据"));
+      for (const id of evidence) {
+        const link = node("button", "evidence-link", id);
+        link.type = "button";
+        link.addEventListener("click", () => locateEvidence(query, id));
+        evidenceRow.append(link);
+      }
+      card.append(evidenceRow);
+      list.append(card);
+    }
+    container.append(list.childElementCount ? list : empty("未返回分项判断", "该记录未包含可展示的分项评价，请检查模型输出。"));
+    if (run.cost !== undefined) container.append(details("成本与调用记录", pre(run.cost)));
+    $("evaluation-evidence").hidden = !query;
+    if (query) renderTimeline(query, $("evaluation-timeline"), $("evaluation-timeline-header"));
+  }
+  function locateEvidence(query, id) {
+    if (!query) { notice("该评价引用的被评轨迹未载入，无法定位证据。", "error"); return; }
+    const exists = (query.steps || []).some((step, index) => String(step.id ?? index) === id);
+    if (!exists) { notice(`引用 ${id} 不在该轨迹的可见记录中。此处需要人工复核，界面不会补造证据。`, "warning"); return; }
+    $("evaluation-evidence").hidden = false;
+    renderTimeline(query, $("evaluation-timeline"), $("evaluation-timeline-header"), [id]);
+    const row = Array.from($("evaluation-timeline").querySelectorAll("[data-step-id]")).find((item) => item.dataset.stepId === id);
+    if (row) row.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
+  }
+  function updateControls() {
+    const task = Boolean(state.task), busy = state.busy, live = liveAvailable(), fixture = isFixture();
+    const method = $("selection-method").value;
+    const needsFeatures = ["coverage", "relations", "prompt"].includes(method);
+    const selectionReady = !needsFeatures || hasFeatures();
+    $("task-select").disabled = busy || !state.summaries.length;
+    $("refresh-button").disabled = busy;
+    $("import-button").disabled = busy;
+    $("export-button").disabled = busy || !task;
+    for (const id of ["selection-method", "selection-budget", "selection-seed"]) $(id).disabled = busy || !task;
+    const promptOption = $("selection-method").querySelector('option[value="prompt"]');
+    promptOption.disabled = !live || fixture;
+    $("select-button").disabled = busy || !task || !selectionReady || (method === "prompt" && (!live || fixture));
+    $("select-button").textContent = method === "prompt" ? "运行提示选样（API）" : "计算选样";
+    $("select-button").title = selectionReady ? "按当前配置选择完整支持轨迹" : "覆盖与关系方法需要全部支持轨迹的弱标注，可先预处理或改用随机、仅规则方法";
+    $("annotate-button").disabled = busy || !task || fixture || !live || !trajectories("support").length || Boolean(state.rubrics.length);
+    $("annotate-button").title = fixture ? "人工示例已有演示特征，不进行真实标注" : state.rubrics.length ? "已有冻结准则，重新标注需要导入新的任务版本" : live ? "调用模型提取候选要求与支持轨迹弱标注，计入费用" : "需要配置模型 API、供应商单价与正数费用上限";
+    const fixtureOption = $("generation-mode").querySelector('option[value="fixture"]');
+    const liveOption = $("generation-mode").querySelector('option[value="live"]');
+    fixtureOption.disabled = !fixture;
+    liveOption.disabled = !live || fixture;
+    if (fixture) $("generation-mode").value = "fixture";
+    if (!fixture && $("generation-mode").value === "fixture") $("generation-mode").value = "live";
+    $("generation-mode").disabled = busy || !task || (!fixture && !live);
+    $("generate-button").disabled = busy || !task || !selectionReady || (method === "prompt" && (!live || fixture)) || ($("generation-mode").value === "fixture" ? !fixture : !live);
+    $("generate-button").title = !fixture && !live ? "公开数据生成准则需要可用模型 API 与费用上限" : "使用当前选样方法、预算与随机种子生成冻结版本";
+    $("configuration-hint").hidden = !task || fixture || live;
+    $("configuration-hint").textContent = "当前模型 API 未就绪。请在本地配置接口、模型、密钥、供应商单价及费用上限后重启服务，再点击“刷新数据与状态”。现在仍可浏览、导入、导出数据并回放已保存的准则和评价；不会生成替代的假评分。";
+    for (const id of ["evaluation-rubric", "evaluation-query"]) $(id).disabled = busy || !task;
+    const rubric = evaluateRubric();
+    const canEvaluate = rubric && rubric.frozen && $("evaluation-query").value && (rubric.mode === "fixture" ? fixture : live);
+    $("evaluate-button").disabled = busy || !canEvaluate;
+    $("evaluation-mode-note").textContent = rubric ? (rubric.mode === "fixture" ? "人工示例 · 确定性流程验证" : live ? "模型 API · 费用计入本地上限" : "该版本需要配置模型 API 后才能评价新轨迹") : "只有独立 Query 轨迹可在这里评价";
+    renderGenerationConfig();
+  }
+  function openTab(name, focus = false) {
+    state.tab = name;
+    document.querySelectorAll(".tab[data-tab]").forEach((tab) => {
+      const active = tab.dataset.tab === name;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+      tab.tabIndex = active ? 0 : -1;
+      if (active && focus) tab.focus();
+    });
+    for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.id !== `panel-${name}`;
+  }
+  function openTrajectory(id) {
+    state.trajectoryId = id;
+    renderTrajectoryList(); renderDataTimeline(); openTab("data");
+    $("timeline-header").scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  function renderAll() {
+    renderTaskMenu(); renderTaskSidebar(); renderContext(); renderTrajectoryList(); renderDataTimeline();
+    renderSelection(); renderRubrics(); renderEvaluationControls(); renderEvaluation(); updateControls();
+  }
+  async function loadTask(id) {
+    const version = ++state.loadVersion;
+    if (!id) {
+      Object.assign(state, { task: null, trajectoryId: null, selection: null, rubrics: [], rubricId: null, runs: [], runId: null });
+      renderAll(); return;
+    }
+    const results = await Promise.all([
+      api(`/api/tasks/${encodeURIComponent(id)}`), api(`/api/rubrics?task_id=${encodeURIComponent(id)}`), api(`/api/runs?task_id=${encodeURIComponent(id)}`),
+    ]);
+    if (version !== state.loadVersion) return;
+    const task = results[0].task || results[0];
+    state.task = task;
+    state.trajectoryId = task.trajectories?.[0]?.id || null;
+    state.selection = null;
+    state.rubrics = (results[1].rubrics || []).slice().sort((left, right) => String(left.created_at || "").localeCompare(String(right.created_at || "")));
+    state.rubricId = state.rubrics[state.rubrics.length - 1]?.id || null;
+    state.runs = (results[2].runs || []).slice().sort((left, right) => String(left.created_at || "").localeCompare(String(right.created_at || "")));
+    state.runId = state.runs[state.runs.length - 1]?.id || null;
+    $("generation-mode").value = isFixture() ? "fixture" : "live";
+    if ($("selection-method").value === "prompt" && (isFixture() || !liveAvailable())) $("selection-method").value = "relations";
+    renderAll();
+  }
+  async function loadAll(preferredTask) {
+    const results = await Promise.all([api("/api/status"), api("/api/tasks")]);
+    state.status = results[0];
+    state.summaries = results[1].tasks || [];
+    renderStatus();
+    const id = state.summaries.some((task) => task.id === preferredTask) ? preferredTask : state.summaries[0]?.id;
+    await loadTask(id);
+  }
+
+  document.querySelectorAll(".tab[data-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => openTab(tab.dataset.tab));
+    tab.addEventListener("keydown", (event) => {
+      const tabs = Array.from(document.querySelectorAll(".tab[data-tab]"));
+      const index = tabs.indexOf(tab);
+      let next = null;
+      if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+      if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+      if (event.key === "Home") next = 0;
+      if (event.key === "End") next = tabs.length - 1;
+      if (next !== null) { event.preventDefault(); openTab(tabs[next].dataset.tab, true); }
+    });
+  });
+  $("task-select").addEventListener("change", () => action("正在载入任务与已保存记录…", () => loadTask($("task-select").value)));
+  $("refresh-button").addEventListener("click", () => action("正在刷新本地任务与配置状态…", () => loadAll(state.task?.id)));
+  for (const id of ["selection-method", "selection-budget", "selection-seed", "generation-mode"]) {
+    $(id).addEventListener("change", () => {
+      updateControls();
+      if (id !== "generation-mode" && state.selection) {
+        state.selection = null; renderSelection();
+      }
+    });
+  }
+  $("select-button").addEventListener("click", () => action($("selection-method").value === "prompt" ? "模型 API 正在选择支持材料，费用将计入本地上限…" : "正在计算预算内的完整轨迹集合…", async () => {
+    const result = await api("/api/select", config());
+    state.selection = result.selection || result;
+    renderSelection();
+    notice("选样完成。覆盖收益只衡量支持材料，不是智能体得分。");
+  }));
+  $("annotate-button").addEventListener("click", () => action("模型 API 正在提取要求与支持弱标注，费用将计入本地上限…", async () => {
+    const id = state.task.id;
+    const result = await api("/api/annotate", { task_id: id });
+    await loadAll(id);
+    notice(result.cached || result.cache_hit ? "已载入缓存的支持弱标注。它们仍须独立核验。" : "支持弱标注已更新。弱标注用于选样，不是独立评价真值。");
+  }));
+  $("generate-button").addEventListener("click", () => action($("generation-mode").value === "fixture" ? "正在建立人工示例准则版本…" : "模型 API 正在生成准则，费用将计入本地上限…", async () => {
+    const result = await api("/api/rubrics", { ...config(), mode: $("generation-mode").value });
+    const rubric = result.rubric || result;
+    state.newRubrics.add(rubric.id);
+    const existing = state.rubrics.findIndex((item) => item.id === rubric.id);
+    if (existing >= 0) state.rubrics[existing] = rubric; else state.rubrics.push(rubric);
+    state.rubricId = rubric.id;
+    state.selection = rubric.selection || state.selection;
+    renderSelection(); renderRubrics(); renderEvaluationControls();
+    $("evaluation-rubric").value = rubric.id;
+    updateControls();
+    notice(rubric.mode === "fixture" ? "人工示例准则已冻结，可用于流程演示；不代表真实生成效果。" : `${origin(rubric, "rubric").text}：准则已保存并冻结。`);
+  }));
+  $("evaluation-rubric").addEventListener("change", updateControls);
+  $("evaluation-query").addEventListener("change", updateControls);
+  $("evaluate-button").addEventListener("click", () => action(evaluateRubric()?.mode === "fixture" ? "正在运行人工示例评价…" : "模型 API 正在逐项评价独立轨迹…", async () => {
+    const rubric = evaluateRubric();
+    if (!rubric) throw new Error("请先选择一个冻结准则版本。");
+    const result = await api("/api/evaluate", { task_id: state.task.id, rubric_id: rubric.id, trajectory_id: $("evaluation-query").value, mode: rubric.mode });
+    const run = result.run || result;
+    state.newRuns.add(run.id);
+    const existing = state.runs.findIndex((item) => item.id === run.id);
+    if (existing >= 0) state.runs[existing] = run; else state.runs.push(run);
+    state.runId = run.id;
+    renderEvaluation();
+    notice(run.mode === "fixture" ? "人工示例评价完成。可点击证据编号定位原始消息。" : `${origin(run, "run").text}：逐项评价已保存。`);
+  }));
+  $("import-button").addEventListener("click", () => $("import-file").click());
+  $("import-file").addEventListener("change", () => {
+    const file = $("import-file").files[0];
+    if (!file) return;
+    action("正在校验并导入规范化数据…", async () => {
+      if (file.size > 25_000_000) throw new Error("此文件超过 25 MB。请按任务拆分后再导入。");
+      let dataset;
+      try { dataset = JSON.parse(await file.text()); } catch (_) { throw new Error("文件不是有效 JSON。请按规范数据结构导出后重试。"); }
+      await api("/api/import", dataset);
+      await loadAll(dataset.tasks?.[0]?.id);
+      openTab("data");
+      notice("数据已导入，支持轨迹与被评轨迹按声明的角色分别展示。");
+    }).finally(() => { $("import-file").value = ""; });
+  });
+  $("export-button").addEventListener("click", () => action("正在整理当前任务的可见数据与实验记录…", async () => {
+    const dataset = await api(`/api/export?task_id=${encodeURIComponent(state.task.id)}`);
+    const blob = new Blob([JSON.stringify(dataset, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `rubric-lab-${String(state.task.id).replace(/[^\p{L}\p{N}_-]/gu, "_").slice(0, 100)}.json`;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notice("已导出当前任务 JSON，包含可见轨迹、冻结准则和评价记录。");
+  }));
+
+  renderStatus();
+  renderAll();
+  action("正在连接本地服务并载入任务…", () => loadAll()).catch((error) => notice(error.message, "error"));
+})();

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>轨迹准则实验室 · Agent Rubric Lab</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#workspace">跳到工作区</a>
+  <header class="app-header">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">R</span><div><h1>轨迹准则实验室</h1><p>Agent Rubric Lab <span class="separator">/</span> 本地研究原型</p></div></div>
+    <div class="header-status"><span id="connection-badge" class="badge neutral">连接中</span><span class="local-label">本地数据 · 可追溯版本</span></div>
+  </header>
+
+  <div class="app-layout">
+    <aside class="sidebar" aria-label="任务与运行配置">
+      <div class="sidebar-section">
+        <div class="eyebrow">当前任务</div>
+        <label class="sr-only" for="task-select">选择任务</label>
+        <select id="task-select" class="task-select"><option value="">正在加载任务…</option></select>
+        <div id="task-meta" class="task-meta"></div>
+      </div>
+      <div id="source-card" class="source-card"></div>
+      <div class="sidebar-section">
+        <h2 class="sidebar-heading">运行状态</h2>
+        <dl id="runtime-status" class="status-list"></dl>
+        <p class="muted small">模型凭据由本地环境配置，界面不读取或显示密钥。查看已保存记录不会发起模型调用。</p>
+        <button id="refresh-button" class="button quiet full-width" type="button">刷新数据与状态</button>
+      </div>
+      <div class="sidebar-bottom">
+        <button id="export-button" class="button secondary full-width" type="button" disabled>导出当前任务 JSON <span aria-hidden="true">↓</span></button>
+        <p class="muted small">包含可见轨迹、准则版本、评价和费用记录。</p>
+      </div>
+    </aside>
+
+    <main id="workspace" class="workspace" tabindex="-1">
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <div id="busy-notice" class="busy-notice" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><span id="busy-text">正在处理…</span></div>
+      <div class="workspace-intro"><div class="eyebrow">多模型执行轨迹驱动的智能体评测</div><h2 id="workspace-title">从执行记录，到可检查的评测准则</h2><p>先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。</p></div>
+
+      <nav class="tabs" role="tablist" aria-label="研究流程">
+        <button class="tab active" id="tab-data" role="tab" aria-selected="true" aria-controls="panel-data" data-tab="data"><span>01</span> 数据与轨迹</button>
+        <button class="tab" id="tab-selection" role="tab" aria-selected="false" aria-controls="panel-selection" data-tab="selection" tabindex="-1"><span>02</span> 预算选样</button>
+        <button class="tab" id="tab-rubrics" role="tab" aria-selected="false" aria-controls="panel-rubrics" data-tab="rubrics" tabindex="-1"><span>03</span> 准则版本</button>
+        <button class="tab" id="tab-evaluation" role="tab" aria-selected="false" aria-controls="panel-evaluation" data-tab="evaluation" tabindex="-1"><span>04</span> 独立评价</button>
+      </nav>
+
+      <section id="panel-data" class="tab-panel" role="tabpanel" aria-labelledby="tab-data">
+        <div class="section-heading"><div><h3>任务依据与执行记录</h3><p>支持轨迹参与准则生成；被评轨迹单独保留。</p></div><button id="import-button" class="button secondary" type="button">导入规范 JSON</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
+        <details class="import-help"><summary>导入数据格式与划分要求</summary><p>使用 schema_version 为 1 的 JSON 对象，包含 tasks 列表。每个任务需要独立的 id、title、goal、policy、split 和 trajectories；轨迹声明 role 为 support 或 query，消息需要不重复的 id。</p><p>请先去重再划分支持轨迹与被评轨迹，导入任务使用新编号，避免覆盖冻结版本。单次文件不超过 25 MB、100 个任务。导出文件用于实验留档，与导入数据结构不同。</p></details>
+        <div id="task-context"></div>
+        <div class="trajectory-layout">
+          <section class="card trajectory-list-card"><div class="card-header"><h4>轨迹集合</h4><span id="trajectory-total" class="muted small"></span></div><div id="trajectory-list" class="trajectory-list"></div></section>
+          <section class="card timeline-card"><div id="timeline-header" class="card-header"></div><div id="timeline-container" class="timeline-container"></div></section>
+        </div>
+      </section>
+
+      <section id="panel-selection" class="tab-panel" role="tabpanel" aria-labelledby="tab-selection" hidden>
+        <div class="section-heading"><div><h3>在有限输入预算中选择支持材料</h3><p>保留完整轨迹，记录选择依据与输入长度估计。</p></div></div>
+        <section class="card controls-card">
+          <div class="form-grid"><div class="field"><label for="selection-method">选择方法</label><select id="selection-method"><option value="relations">要求关系选择</option><option value="coverage">状态与路径覆盖</option><option value="random">随机选择</option><option value="rules">仅任务规则</option><option value="prompt">模型提示选样（API）</option></select></div><div class="field"><label for="selection-budget">输入预算 <span class="muted">token</span></label><input id="selection-budget" type="number" min="100" max="2000000" step="100" value="32000"></div><div class="field"><label for="selection-seed">随机种子</label><input id="selection-seed" type="number" min="0" step="1" value="0"></div></div>
+          <p id="method-description" class="method-description"></p>
+          <div class="action-row"><button id="select-button" class="button primary" type="button">计算选样</button><button id="annotate-button" class="button secondary" type="button">生成支持轨迹弱标注</button><span id="features-status" class="muted small"></span></div>
+          <p class="hint">弱标注用于选样，未经独立核验，不是评价真值。输入预算包含任务上下文、所选完整轨迹、特征及关系；长度按 UTF-8 字节保守估计，非供应商精确 token 数。完整成本还包括预处理与后续模型调用。</p>
+        </section>
+        <div id="selection-result"></div>
+      </section>
+
+      <section id="panel-rubrics" class="tab-panel" role="tabpanel" aria-labelledby="tab-rubrics" hidden>
+        <div class="section-heading"><div><h3>生成、冻结与查看评测准则</h3><p>每个版本保留来源、适用条件和判断规则。点击历史版本只回放已保存内容，不重新调用模型。</p></div></div>
+        <div id="configuration-hint" class="info-block" hidden></div>
+        <section class="card generation-card"><div><h4>生成新版本</h4><p id="generation-config" class="muted"></p><p id="generation-explanation" class="small"></p></div><div class="action-row"><label class="sr-only" for="generation-mode">准则生成模式</label><select id="generation-mode"><option value="fixture">人工示例模式</option><option value="live">模型 API 模式</option></select><button id="generate-button" class="button primary" type="button">生成并冻结准则</button></div></section>
+        <div id="rubric-versions" class="version-list"></div>
+        <div id="rubric-detail"></div>
+      </section>
+
+      <section id="panel-evaluation" class="tab-panel" role="tabpanel" aria-labelledby="tab-evaluation" hidden>
+        <div class="section-heading"><div><h3>使用冻结准则评价独立轨迹</h3><p>逐项给出判断和证据，区分违规、未适用与证据不足。</p></div></div>
+        <section class="card controls-card"><div class="form-grid evaluation-fields"><div class="field"><label for="evaluation-rubric">冻结准则版本</label><select id="evaluation-rubric"><option value="">请先生成准则</option></select></div><div class="field"><label for="evaluation-query">被评轨迹 <span class="query-text">Query</span></label><select id="evaluation-query"><option value="">暂无被评轨迹</option></select></div></div><div class="action-row"><button id="evaluate-button" class="button primary" type="button">逐项评价</button><span id="evaluation-mode-note" class="muted small"></span></div></section>
+        <div id="evaluation-history" class="run-history"></div>
+        <div id="evaluation-result"></div>
+        <section id="evaluation-evidence" class="card evidence-card" hidden><div id="evaluation-timeline-header" class="card-header"></div><div id="evaluation-timeline" class="timeline-container"></div></section>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

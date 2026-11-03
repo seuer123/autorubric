@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Run with python3 server.py; serves only the local computer."""
+import argparse
+import json
+import mimetypes
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs, unquote
+from lab.service import Lab
+
+ROOT=Path(__file__).resolve().parent
+
+def load_local_env():
+    path=ROOT/'.env.local'
+    if path.exists():
+        for line in path.read_text().splitlines():
+            line=line.strip()
+            if not line or line.startswith('#') or '=' not in line:continue
+            key,value=line.split('=',1)
+            if key.startswith('RUBRIC_') or key=='OPENAI_API_KEY':
+                os.environ.setdefault(key.strip(),value.strip().strip('"').strip("'"))
+
+class Handler(BaseHTTPRequestHandler):
+    server_version='RubricLab/0.1'
+
+    def log_message(self,fmt,*args):
+        # URL query strings can contain user data. Keep only method and status.
+        pass
+
+    def respond(self,value,status=200,content_type='application/json; charset=utf-8',filename=None):
+        raw=json.dumps(value,ensure_ascii=False).encode() if content_type.startswith('application/json') else value
+        self.send_response(status)
+        self.send_header('Content-Type',content_type)
+        self.send_header('Content-Length',str(len(raw)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Content-Security-Policy',"default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        if filename:self.send_header('Content-Disposition','attachment; filename="'+filename+'"')
+        self.end_headers();self.wfile.write(raw)
+
+    def valid_host(self):
+        h=self.headers.get('Host','')
+        port=self.server.server_address[1]
+        return h in ('127.0.0.1:'+str(port),'localhost:'+str(port))
+
+    def do_GET(self):
+        if not self.valid_host():return self.respond({'error':'invalid_host','message':'仅允许本机访问。'},403)
+        url=urlsplit(self.path);path=unquote(url.path);query=parse_qs(url.query)
+        lab=self.server.lab
+        try:
+            if path=='/api/status':
+                tasks=lab.list_tasks()
+                return self.respond(dict(**lab.model.status(),offline_available=False,task_count=len(tasks),dataset_errors=lab.dataset_errors))
+            if path=='/api/tasks':return self.respond({'tasks':lab.list_tasks()})
+            if path.startswith('/api/tasks/'):return self.respond(lab.task(path.split('/')[-1]))
+            tid=query.get('task_id',[None])[0]
+            if path=='/api/rubrics':return self.respond({'rubrics':lab.store.list('rubric',tid)})
+            if path=='/api/runs':return self.respond({'runs':lab.store.list('run',tid)})
+            if path=='/api/export':return self.respond(lab.export(tid),filename='rubric-lab-export.json')
+            static={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/style.css':'style.css'}
+            if path in static:
+                file=ROOT/'static'/static[path]
+                if not file.exists():return self.respond({'error':'not_ready','message':'页面正在构建中。'},503)
+                kind=mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
+                return self.respond(file.read_bytes(),content_type=kind+'; charset=utf-8')
+            self.respond({'error':'not_found','message':'未找到页面。'},404)
+        except (ValueError,KeyError,TypeError) as e:self.respond({'error':'invalid_request','message':str(e)},400)
+        except Exception:self.respond({'error':'internal_error','message':'服务处理失败，请检查本地数据或重启服务。'},500)
+
+    def do_POST(self):
+        if not self.valid_host():return self.respond({'error':'invalid_host','message':'仅允许本机访问。'},403)
+        origin=self.headers.get('Origin')
+        port=self.server.server_address[1]
+        if origin and origin not in ('http://127.0.0.1:'+str(port),'http://localhost:'+str(port)):
+            return self.respond({'error':'invalid_origin','message':'禁止跨站请求。'},403)
+        if self.headers.get_content_type()!='application/json':
+            return self.respond({'error':'invalid_type','message':'请使用 JSON 请求。'},415)
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if length<2 or length>25_000_000:raise ValueError('请求内容过大或为空。')
+            data=json.loads(self.rfile.read(length))
+            if not isinstance(data,dict):raise ValueError('请求必须是 JSON 对象。')
+            path=urlsplit(self.path).path;lab=self.server.lab
+            if path=='/api/import':result=lab.import_data(data)
+            elif path=='/api/annotate':result=lab.annotate(data['task_id'])
+            elif path=='/api/select':result=lab.select(data['task_id'],data.get('method','relations'),data.get('budget',16000),data.get('seed',0))
+            elif path=='/api/rubrics':result=lab.rubric(data['task_id'],data.get('method','relations'),data.get('budget',16000),data.get('seed',0),data.get('mode','live'))
+            elif path=='/api/evaluate':result=lab.evaluate(data['task_id'],data['rubric_id'],data['trajectory_id'],data.get('mode','live'))
+            else:return self.respond({'error':'not_found','message':'未找到接口。'},404)
+            self.respond(result)
+        except (ValueError,KeyError,TypeError) as e:self.respond({'error':'invalid_request','message':str(e)},400)
+        except Exception:self.respond({'error':'internal_error','message':'操作未完成。请检查数据格式；真实调用费用请查看记录。'},500)
+
+def create_server(port=8765,database=None):
+    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    server.lab=Lab(ROOT,database)
+    return server
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8765)
+    args=parser.parse_args();load_local_env()
+    httpd=create_server(args.port)
+    print('Rubric Lab 已启动：http://127.0.0.1:%s'%args.port,flush=True)
+    print('人工示例可离线演示；公开数据的真实生成与评分需要API配置。按 Ctrl+C 停止。',flush=True)
+    try:httpd.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:httpd.server_close()
