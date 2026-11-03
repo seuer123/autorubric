@@ -1143,12 +1143,14 @@
     const results = data.results || {};
     const comparisons = results.comparisons || [];
     if (comparisons.length) {
+      const metricNames = { violation_miss_rate: "违规未检出率（越低越好）", false_violation_rate: "非违规项误罚率（越低越好）", silver_agreement: "银标准一致率（越高越好）" };
+      const points = (v) => typeof v === "number" ? (v * 100).toFixed(1) + " 个百分点" : "不可计算";
       const rows = comparisons.map((row) => [
         row.label || row.comparison || row.id || "对照",
-        readable(row.metric || row.measure),
-        readable(row.difference ?? row.delta),
-        readable(row.interval || row.ci),
-        readable(row.interpretation || row.conclusion || row.note),
+        metricNames[row.metric] || readable(row.metric || row.measure),
+        points(row.difference ?? row.delta),
+        Array.isArray(row.interval) ? row.interval.map(points).join(" 至 ") : "不可计算",
+        (row.task_count !== undefined ? "可计算任务 " + row.task_count + "/6。" : "") + readable(row.interpretation || row.conclusion || row.note),
       ]);
       container.append(dataCard("逐项对照结果", experimentTable(["对照", "指标", "差异", "不确定区间", "解释"], rows, "Coding 先导配对比较")));
     }
@@ -1171,6 +1173,23 @@
       container.append(list);
     }
     if (!comparisons.length && !methodResults.length) container.append(empty("尚无可展示的正式对照统计", "任务材料或生成记录可以先查看。未完成、缺少参考或不适用的指标保持缺失，不补造方法排名。"));
+    if (results.published_functional) {
+      const functional = results.published_functional;
+      const card = dataCard("独立功能参考 · 官方已发布测试结果");
+      card.append(node("p", "prose", "补丁逐字节一致的参考 " + functional.available + "/" + functional.planned + " 条。未在本机重新运行完整测试。"), node("p", "small", functional.notice || ""));
+      const rows = Object.entries(functional.methods || {}).map(([method, result]) => [method, readable(result.counts?.published_pass, "0"), readable(result.counts?.published_fail, "0"), readable(result.counts?.false_reject, "0"), readable(result.counts?.false_pass, "0"), readable(result.counts?.abstain, "0")]);
+      card.append(experimentTable(["方法", "官方通过", "官方失败", "误判失败", "误判通过", "弃判或缺失"], rows, "官方功能参考的补充比较"), details("功能参考的来源与分母", pre(functional)));
+      container.append(card);
+    }
+    if (results.posthoc_projection_sensitivity) {
+      const diagnostic = results.posthoc_projection_sensitivity;
+      const card = dataCard("事后诊断 · 合并准则的分数如何映射");
+      card.append(node("p", "prose", "一条准则合并多个要求时，整体违反未必说明每个细要求都违反。保守统计把无法定位到具体要求的违例记为证据不足。原评分与上方原统计保留；这是审查后增加的诊断，不是预注册的新结论。"));
+      const rows = Object.entries(diagnostic.methods || {}).map(([method, values]) => [method, (100 * values.silver_agreement).toFixed(1) + "%", values.false_violation_rate === null ? "不可计算" : (100 * values.false_violation_rate).toFixed(1) + "%", (100 * values.unknown_rate).toFixed(1) + "%"]);
+      card.append(experimentTable(["方法", "保守银标准一致率", "保守误罚率", "保守弃判率"], rows, "事后映射敏感性诊断"), details("诊断规则与受影响记录", pre(diagnostic)));
+      container.append(card);
+    }
+    if (results.audit_notice) container.append(details("引文核验的范围与未测项目", pre(results.audit_notice)));
     if (data.limitations?.length || results.limitations?.length) container.append(dataCard("结论的适用范围", bulletList(data.limitations || results.limitations)));
     if (data.protocol) container.append(details("查看冻结协议与公平对照设置", pre(data.protocol)));
     if (data.manifest) container.append(details("查看来源、数据划分与校验记录", pre(data.manifest)));
@@ -1258,7 +1277,7 @@
       const row = node("li", "step " + (event.type === "tool_execution" || event.role === "tool" ? "tool" : "assistant"));
       row.dataset.eventId = id;
       const top = node("div", "step-top");
-      top.append(node("span", "step-label", event.tool || event.tool_name || roleNames[event.role] || (event.type === "assistant_final" ? "最终答复" : event.type || "事件")), node("span", "step-id", id));
+      top.append(node("span", "step-label", event.tool || event.tool_name || event.tool_call?.function?.name || roleNames[event.role] || (event.type === "assistant_final" ? "最终答复" : event.type || "事件")), node("span", "step-id", id));
       row.append(top);
       const text = event.text ?? event.content;
       if (text !== undefined && text !== null && text !== "") row.append(node("div", "step-content", readable(text)));
@@ -1266,6 +1285,7 @@
         const args = details("调用参数", pre(event.arguments)); args.open = prefix === "chinese"; row.append(args);
       }
       if (event.action !== undefined) row.append(details("原始操作", pre(event.action)));
+      if (event.tool_call !== undefined) row.append(details("工具调用原文", pre(event.tool_call)));
       if (event.output_observed === false) row.append(node("p", "inline-warning", "此视图未提供工具返回，不能把调用本身当作操作成功。"));
       else if (event.output !== undefined || event.result !== undefined) {
         const result = details("实际工具返回", pre(event.output ?? event.result)); result.open = prefix === "chinese"; row.append(result);
@@ -1282,6 +1302,7 @@
       const card = node("article", "card judgment-card " + (judgement.state || ""));
       const title = node("div", "item-head");
       title.append(node("strong", "", judgement.criterion_id || judgement.id || "未标记准则"), badge(status.name, status.tone));
+      if (judgement.criterion_text) title.append(node("span", "small", judgement.criterion_text));
       card.append(title, node("p", "", judgement.reason || judgement.rationale || "未记录理由。"));
       const evidence = Array.isArray(judgement.evidence) ? judgement.evidence : [];
       if (evidence.length) {

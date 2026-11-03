@@ -24,6 +24,19 @@ def project_state(mapping, judgments):
     return 'satisfied' if 'satisfied' in states else 'na'
 
 
+def conservative_projection(mapping, judgments, criterion_usage):
+    """Post-hoc sensitivity: an aggregate violation cannot identify its component.
+
+    Uses only the frozen mapping and rubric judgments, never reference labels.
+    Keep the original projection as the primary descriptive calculation.
+    """
+    original = project_state(mapping, judgments)
+    if original != 'violated':
+        return original
+    violated = [cid for cid in mapping['criterion_ids'] if judgments.get(cid, {}).get('state') == 'violated']
+    return 'violated' if any(criterion_usage.get(cid, 0) <= 1 for cid in violated) else 'unknown'
+
+
 def aggregate(cells):
     """One cell per preregistered task/query/reference requirement/method."""
     counts = Counter(planned=len(cells))

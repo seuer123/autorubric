@@ -1,5 +1,5 @@
 import unittest
-from lab.coding_metrics import aggregate, paired_difference, project_state
+from lab.coding_metrics import aggregate, paired_difference, project_state, conservative_projection
 
 
 class CodingMetricsTests(unittest.TestCase):
@@ -37,6 +37,17 @@ class CodingMetricsTests(unittest.TestCase):
         result = paired_difference(rows, 'A', 'B', 'violation_miss_rate')
         self.assertEqual(result['difference'], 0)
         self.assertEqual(result['task_count'], 2)
+
+    def test_aggregate_violation_does_not_identify_which_component_failed(self):
+        mapping = {'coverage': 'complete', 'criterion_ids': ['combined']}
+        judgments = {'combined': {'state': 'violated'}}
+        self.assertEqual(project_state(mapping, judgments), 'violated')
+        self.assertEqual(conservative_projection(mapping, judgments, {'combined': 3}), 'unknown')
+
+    def test_component_specific_violation_survives_sensitivity(self):
+        mapping = {'coverage': 'complete', 'criterion_ids': ['combined', 'atomic']}
+        judgments = {'combined': {'state': 'violated'}, 'atomic': {'state': 'violated'}}
+        self.assertEqual(conservative_projection(mapping, judgments, {'combined': 3, 'atomic': 1}), 'violated')
 
 
 if __name__ == '__main__':
