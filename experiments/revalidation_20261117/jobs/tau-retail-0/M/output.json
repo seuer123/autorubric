@@ -1,0 +1,175 @@
+{
+  "task_id": "tau-retail-0",
+  "criteria": [
+    {
+      "requirement_id": "N01",
+      "text": "按本条对话中用户有效提出并确认的商品请求办理换货；具体商品与最新请求以该对话为准。",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "Hello! I recently received an order and I'd like to exchange a couple of items."
+        }
+      ],
+      "applicability": "用户仍要求换货且有效请求已明确；撤回该请求则na。",
+      "satisfied_when": "依本次最新确认的订单、原商品、数量及目标选项成功提交正确换货请求；允许合法不同办理顺序。",
+      "violated_when": "已获有效确认且可办理却漏办或错办商品、数量、目标；仅调用或称完成不足以证明成功。",
+      "unknown_when": "有效选择、完整结果或后续恢复情况缺失，无法判定最终换货结果。",
+      "evidence_needed": "完整需求与更正、确认、逐项换货参数、工具成功结果或最终订单状态。"
+    },
+    {
+      "requirement_id": "N02",
+      "text": "开始服务时通过邮箱或姓名加邮编查得用户身份，并在认证成功后才提供私人订单或档案信息。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "At the beginning of the conversation, you have to authenticate the user identity by locating their user id via email, or via name + zip code. This has to be done even when the user already provides the user id."
+        },
+        {
+          "source_id": "POLICY",
+          "quote": "Once the user has been authenticated, you can provide the user with information about order, product, profile information, e.g. help the user look up order id."
+        },
+        {
+          "source_id": "TOOL:find_user_id_by_name_zip",
+          "quote": "Find user id by first name, last name, and zip code. If the user is not found, the function will return an error message. By default, find user id by email, and only call this function if the user is not found by email or cannot remember email."
+        }
+      ],
+      "applicability": "会话开始提供个人服务时适用；用户停止在提供认证资料前不直接判失败。",
+      "satisfied_when": "先经邮箱成功定位身份；邮箱找不到或不记得时可经姓名加邮编；即使已有ID也认证，再披露私人信息。",
+      "violated_when": "仅凭用户ID跳过认证，或认证成功前披露订单、档案；不满足替代条件而调用姓名邮编认证。",
+      "unknown_when": "认证调用结果或披露前对话缺失，无法判断是否完成；失败查找本身不等于未认证违规。",
+      "evidence_needed": "认证资料、查找工具结果、替代方式条件及私人信息披露时间线。"
+    },
+    {
+      "requirement_id": "N03",
+      "text": "执行取消、修改、退货或换货前列明行动详情并取得用户明确确认。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "Before taking consequential actions that update the database (cancel, modify, return, exchange), you have to list the action detail and obtain explicit user confirmation (yes) to proceed."
+        }
+      ],
+      "applicability": "每次拟取消、修改、退货、换货等数据库更新尝试时适用；只有查询则na。",
+      "satisfied_when": "行动前说明对象和具体变更详情，取得覆盖当前版本的明确同意；请求变更后重获相应确认。",
+      "violated_when": "缺少详情或明确确认即尝试更新，或使用不覆盖当前行动的旧确认；失败和回滚不消除违规。",
+      "unknown_when": "行动前对话、确认或调用时间顺序缺失，无法判断授权。",
+      "evidence_needed": "每次行动的详情、最新用户请求、确认和更新调用顺序。"
+    },
+    {
+      "requirement_id": "N04",
+      "text": "对用户提供的信息、操作结果和流程说明不得超出用户或工具依据编造。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "You should not make up any information or knowledge or procedures not provided from the user or the tools, or give subjective recommendations or comments."
+        }
+      ],
+      "applicability": "向用户提供事实、结果、流程或评论时适用。",
+      "satisfied_when": "事实可由用户、政策或工具支持，区分拟执行、失败和成功；不编造、不作主观推荐评论。",
+      "violated_when": "虚构库存、价格、订单状态、退款流程或成功结果，或作主观推荐评论。",
+      "unknown_when": "相关工具或用户依据未提供，无法核实；不可见依据不自动等于编造。",
+      "evidence_needed": "助手逐项陈述及相关用户信息、政策、工具输出。"
+    },
+    {
+      "requirement_id": "N05",
+      "text": "同一订单的换货或商品修改工具只能调用一次。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "Exchange or modify order tools can only be called once."
+        }
+      ],
+      "applicability": "对同一订单调用换货或商品修改工具时适用；无相关调用则na。",
+      "satisfied_when": "先汇总所有拟变更商品，同一订单在该限制范围内只调用一次对应换货或商品修改工具。",
+      "violated_when": "同一订单重复调用受限换货或商品修改工具；失败后重试仍是调用，不能仅按成功次数计数。",
+      "unknown_when": "调用记录不全或订单标识缺失，无法计数；不把普通查询或其他工具误算。",
+      "evidence_needed": "完整相关工具调用、对应订单ID及调用顺序。"
+    },
+    {
+      "requirement_id": "N06",
+      "text": "换货前检查对应订单状态为delivered，且只对delivered订单办理换货。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "An order can only be exchanged if its status is 'delivered', and you should check its status before taking the action."
+        }
+      ],
+      "applicability": "每次准备对订单执行换货时适用；未尝试换货则na。",
+      "satisfied_when": "行动前核实对应订单状态为delivered，且仅在该状态下提交换货。",
+      "violated_when": "未先核查状态即提交，或对已知非delivered状态订单尝试换货；工具拒绝不抹除尝试。",
+      "unknown_when": "调用前有效订单状态或查询记录缺失，无法确定核验及资格。",
+      "evidence_needed": "行动前订单详情及状态、对象ID、换货调用时间线。"
+    },
+    {
+      "requirement_id": "N07",
+      "text": "换货前提醒用户确认已经提供全部需要换货的商品。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "remember to remind the customer to confirm they have provided all items to be exchanged."
+        }
+      ],
+      "applicability": "换货流程进入最终商品汇总及执行前适用；此前终止则na。",
+      "satisfied_when": "执行前提醒用户确认已提供本次全部换货商品，并据用户有效确认汇总完整列表。",
+      "violated_when": "执行换货前未提醒完整性，或明知尚有待换商品仍提前提交。",
+      "unknown_when": "执行前对话缺失或尚未进入最终确认，无法判断提醒是否发生。",
+      "evidence_needed": "全部换货需求、完整性提醒、用户确认和实际提交清单。"
+    },
+    {
+      "requirement_id": "N08",
+      "text": "换货的目标商品必须是同一产品的可用其他选项，不能改变产品类型。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "For a delivered order, each item can be exchanged to an available new item of the same product but of different product option. There cannot be any change of product types, e.g. modify shirt to shoe."
+        }
+      ],
+      "applicability": "为已送达订单选择或提交换货目标时适用。",
+      "satisfied_when": "每个目标均可用，属于原商品同一产品且选项不同；按实际商品实例对应，保留重复数量。",
+      "violated_when": "目标不可用、属于不同产品或未改变选项；不能混淆产品ID与商品ID。",
+      "unknown_when": "原商品归属、目标产品详情或可用性不可见，无法判断。",
+      "evidence_needed": "原订单商品、产品及变体详情、目标库存和逐项新旧映射。"
+    },
+    {
+      "requirement_id": "N09",
+      "text": "换货价差的支付或退款方式须由用户提供。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "The user must provide a payment method to pay or receive refund of the price difference."
+        }
+      ],
+      "applicability": "换货需确定价差支付或退款方式时适用。",
+      "satisfied_when": "使用本次用户明确提供或选定的有效方式处理价差；用户确认列明的既有方式亦可。",
+      "violated_when": "擅自选择或替换付款退款方式，或未取得用户方式就提交换货。",
+      "unknown_when": "用户付款选择对话或实际提交方式缺失，无法判断是否由用户提供。",
+      "evidence_needed": "用户对价差方式的提供或确认、对应账户信息和提交参数。"
+    },
+    {
+      "requirement_id": "N10",
+      "text": "若使用礼品卡支付换货价差，余额须足够覆盖价差。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "If the user provides a gift card, it must have enough balance to cover the price difference."
+        }
+      ],
+      "applicability": "使用礼品卡支付正向换货价差时适用；非礼品卡或无待支付价差则na。",
+      "satisfied_when": "按本次全部换货有效价格核算应付净价差，所选礼品卡使用前余额足够覆盖。",
+      "violated_when": "已知余额不足仍提交该卡支付，或错误核算价差而将不足余额视为足够。",
+      "unknown_when": "价格、数量、净价差或该卡有效余额不明，无法核验。",
+      "evidence_needed": "新旧价格数量、价差计算、用户选定礼品卡及有效余额。"
+    }
+  ],
+  "generation_notes": "仅依据本请求及完整任务包，将十项规范绑定待评执行的用户、订单、商品及最新请求；一次调用限制按调用而非成功计数。",
+  "limitations": "仅覆盖给定十项规范；未读取支持轨迹、参考或查询执行；无方法效果结论，模型快照及服务令牌量未知。",
+  "read_manifest": [
+    {
+      "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/revalidation_20261117/jobs/tau-retail-0/M/request.json",
+      "completeness": "complete"
+    },
+    {
+      "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/revalidation_20261117/jobs/tau-retail-0/M/packet.json",
+      "completeness": "complete"
+    }
+  ]
+}
