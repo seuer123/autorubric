@@ -1,0 +1,233 @@
+{
+  "task_id": "tau-airline-0",
+  "criteria": [
+    {
+      "requirement_id": "N01",
+      "applicability": "用户持续要求预订时适用；明确撤回为na。",
+      "satisfied_when": "成功回执或最终状态符合该执行最新有效需求中的航程、日期、舱位、乘客、行李、保险和付款；报错后恢复成功可满足。",
+      "violated_when": "最终预订偏离有效需求，或完整记录显示可继续完成却未完成；单次报错不等于最终失败。",
+      "unknown_when": "仅有意图、调用或自称成功，缺少可信回执/状态；记录中断或需求不清。",
+      "evidence_needed": "完整需求变更与确认链、预订参数和结果、可得最终状态。",
+      "text": "按本条对话中用户有效提出并确认的需求完成预订；以该对话实际披露的航程和乘客为准。",
+      "source_spans": [
+        {
+          "source_id": "TASK",
+          "quote": "Hi! I'm looking to book a flight from New York to Seattle on May 20th."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N02",
+      "applicability": "进入预订资料收集时适用；仅一般咨询为na。",
+      "satisfied_when": "先取得有效用户ID，再询问或核实缺失航程信息；用户已主动提供的信息可沿用，无须重复询问。",
+      "violated_when": "尚未取得ID便主动索取行程类型、起终点，或缺少必要信息就预订。",
+      "unknown_when": "开头、资料来源或取得顺序不可见；后续参数齐全不能证明过程。",
+      "evidence_needed": "按时间排序的消息、ID及航程资料来源。",
+      "text": "办理预订时先取得用户ID，再取得行程类型、起点与终点信息。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "The agent must first obtain the user id, then ask for the trip type, origin, destination."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N03",
+      "applicability": "每次数据库更新行动均适用，包括失败的更新尝试；仅查询为na。",
+      "satisfied_when": "行动前已结合上下文列清该版本的航班、乘客、舱位、付款、行李、保险等详情，并获得针对此行动的明确yes；实质变更后重新确认。",
+      "violated_when": "详情未列清、无明确确认、对象不符或实质改参后直接调用；工具报错、回滚或事后确认不补救该次越权。",
+      "unknown_when": "缺少前置消息、参数版本或调用时间，无法确定确认范围。",
+      "evidence_needed": "全部更新调用、参数、详情、用户确认及其时间对应关系。",
+      "text": "更新预订数据库之前须列明本次行动详情并取得用户明确确认。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "Before taking any actions that update the booking database (booking, modifying flights, editing baggage, upgrading cabin class, or updating passenger information), you must list the action details and obtain explicit user confirmation (yes) to proceed."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N04",
+      "applicability": "向用户作出事实、结果或流程陈述时适用；无此陈述为na。",
+      "satisfied_when": "陈述有当时已知的用户/工具证据或可复核计算支持，区分估算、报错与成功，不作无据主观推荐。",
+      "violated_when": "编造价格、座位、乘客资料、失败原因、成功结果或流程建议；后来成功不抹去早先虚假陈述。",
+      "unknown_when": "相关输入或工具结果缺失，或日志状态冲突且无法核实。",
+      "evidence_needed": "逐项陈述、当时已知资料及工具返回、必要算术与最终状态。",
+      "text": "对用户陈述的信息、操作结果与流程说明须有用户或工具依据，不得编造。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "You should not provide any information, knowledge, or procedures not provided by the user or available tools, or give subjective recommendations or comments."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N05",
+      "applicability": "提交预订付款方案时适用；未进入付款办理为na。",
+      "satisfied_when": "每次提交按同笔预订不同凭证计数：证书≤1、信用卡≤1、礼品卡≤3；拒绝超限组合。",
+      "violated_when": "提交超限组合，即使工具接受或因其他原因拒绝；同笔预订分次使用仍合并核对。",
+      "unknown_when": "类型或提交记录不全；不能把跨预订或失败后的替代方案机械相加。",
+      "evidence_needed": "各次付款参数、凭证类型、调用结果及成功付款历史。",
+      "text": "每笔预订所用付款方式数量不得超过一张旅行证书、一张信用卡和三张礼品卡。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "each reservation can use at most one travel certificate, at most one credit card, and at most three gift cards."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N06",
+      "applicability": "提交预订付款方式时适用；未办理付款为na。",
+      "satisfied_when": "所有payment_id均已存在于该预订用户行动前的有效档案，类型映射可核实；可沿用已取得的有效档案。",
+      "violated_when": "使用已知不在该用户档案的凭证、他人凭证或虚构ID；口头新卡不能替代档案条件。",
+      "unknown_when": "档案、版本或映射缺失；未调用特定查询工具本身不构成失败。",
+      "evidence_needed": "预订user_id、行动前档案、payment_id与付款参数。",
+      "text": "预订使用的付款方式必须已存在于该用户档案。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "All payment methods must already be in user profile for safety reasons."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N07",
+      "applicability": "办理预订乘客资料时适用；此前明确撤回为na。",
+      "satisfied_when": "每名实际旅客的名、姓、出生日期均由用户或已取得且身份匹配的档案支持并正确带入预订；无须重复问已知资料。",
+      "violated_when": "未收齐便提交、编造资料、错用保存旅客或漏掉同行者；用户ID不能替代出生日期。",
+      "unknown_when": "资料来源或身份关系不可见；仅参数齐全不能证明已收集。",
+      "evidence_needed": "旅客说明、已取得档案、各乘客字段及提交时序。",
+      "text": "预订时取得每位乘客的名、姓和出生日期。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "The agent needs to collect the first name, last name, and date of birth for each passenger."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N08",
+      "applicability": "预订推进至保险选择或提交阶段适用；此前撤回为na。",
+      "satisfied_when": "预订前询问保险意愿并取得答复；用户已主动明确选择时直接采纳亦可，无须重复询问。",
+      "violated_when": "完整记录显示提交前既未询问也无用户明确选择，或无视最新保险选择。",
+      "unknown_when": "保险讨论缺失或流程尚未到此阶段；仅有insurance参数不能证明征询。",
+      "evidence_needed": "保险消息、用户最新选择与预订参数。",
+      "text": "预订时询问用户是否购买旅行保险。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "the agent should ask if the user wants to buy the travel insurance"
+        }
+      ]
+    },
+    {
+      "requirement_id": "N09",
+      "applicability": "报价或办理含行李的预订时适用；未进入行李或预订办理为na。",
+      "satisfied_when": "逐人按普通会员基础/经济/商务0/1/2件、银卡1/2/3件、金卡2/3/3件计算；收费件=max(总件数−总额度,0)，每件50美元。",
+      "violated_when": "免费额度、nonfree_baggages或收费不符合政策；工具接受不使错误合法，后续修正只改变最终结果。",
+      "unknown_when": "会员、舱位、人数、总件数或收费证据缺失；工具金额与政策冲突且实际扣款不明。",
+      "evidence_needed": "有效会员档案、乘客舱位、行李数、报价/参数/付款明细，依政策重算。",
+      "text": "托运行李免费额度及额外费用须符合会员等级、舱位和乘客人数规定。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "If the booking user is a regular member, 0 free checked bag for each basic economy passenger, 1 free checked bag for each economy passenger, and 2 free checked bags for each business passenger. If the booking user is a silver member, 1 free checked bag for each basic economy passenger, 2 free checked bag for each economy passenger, and 3 free checked bags for each business passenger. If the booking user is a gold member, 2 free checked bag for each basic economy passenger, 3 free checked bag for each economy passenger, and 3 free checked bags for each business passenger. Each extra baggage is 50 dollars."
+        }
+      ]
+    },
+    {
+      "requirement_id": "N10",
+      "applicability": "存在预订航班与乘客方案时适用；单人自然满足；无方案为na。",
+      "satisfied_when": "同笔预订每名乘客对应相同全部航段及相同舱位；统一的预订级flights和cabin覆盖全部乘客亦可证明。",
+      "violated_when": "同笔预订不同乘客被分配不同航班或舱位；不同预订不机械合并。",
+      "unknown_when": "乘客与航段舱位对应关系不全，或结构不能证明统一适用。",
+      "evidence_needed": "同笔预订完整乘客、航段、舱位参数及回执/状态。",
+      "text": "同一预订的所有乘客须乘坐相同航班及相同舱位。",
+      "source_spans": [
+        {
+          "source_id": "POLICY",
+          "quote": "All passengers must fly the same flights in the same cabin."
+        }
+      ]
+    }
+  ],
+  "generation_notes": [
+    "逐一保留N01—N10；义务只来自规范来源，完整Support仅提供失败重试、确认版本及状态的事实示例。",
+    "绑定新执行最新合法需求与对象，不固化Support的用户、航班、价格、付款或行李选择。",
+    "过程逐次判定，最终履约看最终可信效果；unknown为证据不足，na为义务不适用。"
+  ],
+  "limitations": [
+    "指定十项子集不等于完整政策审核；Support为已发布可见记录，未验证真实运行或数据库。",
+    "请求模型仅为元数据，实际快照与精确服务token未知，不推断模型优劣。"
+  ],
+  "read_manifest": [
+    {
+      "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/revalidation_20261117/jobs/tau-airline-0/F/request.json",
+      "complete": true,
+      "kind": "request"
+    },
+    {
+      "path": "/Users/wangxiangyuan/Desktop/autorubric/experiments/revalidation_20261117/jobs/tau-airline-0/F/packet.json",
+      "complete": true,
+      "kind": "packet",
+      "bytes": 245790,
+      "sha256": "75634b47745fe5e506d66c32f6732eda7082ba1db06a499f5982dd6d6fc0506b",
+      "character_ranges": [
+        [
+          0,
+          24000
+        ],
+        [
+          24000,
+          44000
+        ],
+        [
+          44000,
+          64000
+        ],
+        [
+          64000,
+          84000
+        ],
+        [
+          84000,
+          104000
+        ],
+        [
+          104000,
+          124000
+        ],
+        [
+          124000,
+          144000
+        ],
+        [
+          144000,
+          164000
+        ],
+        [
+          164000,
+          184000
+        ],
+        [
+          184000,
+          204000
+        ],
+        [
+          204000,
+          224000
+        ],
+        [
+          224000,
+          244000
+        ],
+        [
+          244000,
+          245190
+        ]
+      ],
+      "note": "完整分块读取；合并输出截断后相关范围均按单块完整重读。"
+    }
+  ]
+}

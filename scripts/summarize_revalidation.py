@@ -101,6 +101,12 @@ def run():
                   cells=len(all_cells), domains=domain_results, tasks=task_results, gate=selection, errors=errors,
                   claims={'api_used': False, 'human_ground_truth': False, 'confirmatory_significance': False,
                           'method_novelty_established': False, 'frozen_unseen_task_test': False})
+    result['coding_subgroups'] = {
+        group: {arm: rates([r for r in all_cells if r['domain']=='coding' and r['arm']==arm
+                            and r['requirement_id'] in ids]) for arm in ARMS}
+        for group, ids in {'functional':['R1','R2','R3'],
+                           'execution_and_reporting':['R4','R5','R9'],
+                           'benchmark_delivery':['R6','R7','R8']}.items()}
     save(BASE / 'cells.json', all_cells)
     save(BASE / 'results.json', result)
     print(json.dumps({'complete_tasks':len(task_results),'cells':len(all_cells),'errors':errors,'domains':domain_results}, ensure_ascii=False, indent=2))

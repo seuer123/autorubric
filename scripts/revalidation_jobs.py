@@ -4,6 +4,7 @@ No model calls, no environment loading, no access to hidden historical outcomes.
 """
 import argparse
 from copy import deepcopy
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -44,6 +45,24 @@ def out(task, phase):
     return BASE / 'jobs' / task / phase / 'output.json'
 
 
+def read_output(task, phase):
+    """Use only an explicitly documented recovery; never overwrite a failed run."""
+    manifest=BASE/'execution_resolutions.json'
+    key=task+'/'+phase
+    if manifest.exists() and key in load(manifest):
+        row=load(manifest)[key]
+        if sha(out(task,phase))!=row['original_output_sha256']:
+            raise ValueError('failed original changed after recovery')
+        path=ROOT/row['resolved_output']
+        if sha(path)!=row['resolved_output_sha256']:
+            raise ValueError('recovery output changed')
+        for rel,expected_hash in row.get('subjob_output_sha256',{}).items():
+            if sha(ROOT/rel)!=expected_hash:
+                raise ValueError('recovery subjob changed')
+        return load(path)
+    return load(out(task,phase))
+
+
 def deduplicate_criteria(task, arms, packet, phase):
     """Identical criteria share one judgment, eliminating artificial repeat noise."""
     unique, aliases, seen = {}, {}, {}
@@ -63,8 +82,26 @@ def deduplicate_criteria(task, arms, packet, phase):
 
 def expanded_predictions(task, phase):
     aliases = load(BASE / 'blinding' / (task + '_' + phase + '.json'))
-    raw = load(out(task, phase))['judgments']
+    raw = read_output(task, phase)['judgments']
     return [dict(row, candidate=arm) for row in raw for arm in aliases[row['candidate']]]
+
+
+def freeze(task):
+    d=task_dir(task)
+    files=[out(task,arm) for arm in ('M','F','R','L','G')]
+    files += [d/name for name in ('full.json','minimal.json','queries.json','shared_facts.json','support_reference.json')]
+    hashes={str(p.relative_to(ROOT)):sha(p) for p in files}
+    path=BASE/'freezes'/(task+'.json')
+    if path.exists():
+        if load(path)['sha256']!=hashes:
+            raise ValueError('frozen material changed')
+        return str(path)
+    for arm in ('M','F','R','L','G'):
+        errors=validate_rubric(load(out(task,arm)),load(d/'full.json'))
+        if errors:raise ValueError((task,arm,errors))
+    save(path,{'task_id':task,'created_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),
+               'sha256':hashes,'rule':'No rubric modifications after this record. Query judgments not yet prepared.'})
+    return str(path)
 
 
 def make(task, phase):
@@ -90,12 +127,18 @@ def make(task, phase):
         instruction = SAFETY + '\n' + JUDGE
         model = 'gpt-6.1-terra'
     elif phase == 'L':
+        # Selection consumes the same candidates, source text, facts, labels and
+        # measured predictions as the program gate. Raw logs were already used
+        # by the shared Support judge; neither selector gets a separate replay.
+        packet = {k: packet[k] for k in ('task_id','sources','norm_inventory')}
         packet['shared_facts'] = load(d / 'shared_facts.json')
         packet['support_reference'] = load(d / 'support_reference.json')
         packet['candidates'] = {k: load(out(task, k)) for k in ('F', 'R')}
         packet['support_predictions'] = {'judgments': expanded_predictions(task, 'support_check')}
         instruction += '''\nChoose either the F or R criterion for EACH requirement_id, copying that criterion exactly. Both candidates, all Support facts, silver expected labels, and actual Support predictions are shared with the program-selection control. Optimize correct decisions while avoiding new false penalties/misses and unsupported obligations; known reference labels include na, model unknown on a known label is an error. Unknown reference labels cannot justify a change. Prefer the original when there is no verified improvement, preserve applicable duties, verify source quotations. A strong conservative strategy is accept a changed criterion only when at least one known Support error is corrected and no previously correct known Support decision becomes wrong. Explain choices in selection_notes, but output same rubric schema. You may use your judgment if the feedback is ambiguous; do not invent a third candidate. This is the strong same-information model-selection baseline, not a weak prompt.'''
     elif phase in ('query_check', 'query_reference', 'support_reference'):
+        if phase!='support_reference':
+            freeze(task)
         packet = {k: packet[k] for k in ('task_id', 'sources', 'norm_inventory')}
         packet['trajectories'] = (load(d / 'full.json')['supports'] if phase == 'support_reference'
                                   else load(d / 'queries.json')['queries'])
@@ -124,12 +167,12 @@ def make(task, phase):
 
 def gate(task):
     d = task_dir(task)
-    packet = load(d / 'full.json')
-    original, revised = (load(out(task, k)) for k in ('F', 'R'))
+    packet = load(out(task,'L').parent/'packet.json')
+    original, revised = (packet['candidates'][k] for k in ('F', 'R'))
     if validate_rubric(original, packet):
         raise ValueError('invalid original rubric')
-    result = conservative_select(original, revised, expanded_predictions(task, 'support_check'),
-                                 load(d / 'support_reference.json')['judgments'], packet)
+    result = conservative_select(original, revised, packet['support_predictions']['judgments'],
+                                 packet['support_reference']['judgments'], packet)
     if out(task, 'G').exists():
         raise ValueError('refuse to overwrite gate result')
     save(out(task, 'G'), result)
@@ -141,4 +184,4 @@ if __name__ == '__main__':
     ap.add_argument('phase'); ap.add_argument('tasks', nargs='+')
     args = ap.parse_args()
     for task in args.tasks:
-        print(gate(task) if args.phase == 'G' else make(task, args.phase))
+        print(gate(task) if args.phase == 'G' else freeze(task) if args.phase=='freeze' else make(task, args.phase))

@@ -308,7 +308,12 @@ def build(check=False):
                     assert j['state'] in ['satisfied', 'violated', 'na', 'unknown']
                     assert set(j['evidence']) <= events_by_tr[j['trajectory_id']]
                     assert j['reason']
-                artifacts['support_reference.json'] = ref
+                # This manifest records the preparation script's own artifacts.
+                # Retail references were authored in later, separate jobs; their
+                # hashes belong to support_reference_final_manifest.json. Do not
+                # let their later arrival change the historical preparation file.
+                if tid in AUTHORED_SUPPORT_ROWS:
+                    artifacts['support_reference.json'] = ref
         for filename, artifact in artifacts.items():
             manifest['artifacts'].append(write(folder / filename, artifact, check))
         manifest['tasks'].append({'task_id': tid, 'requirements': len(requirements),

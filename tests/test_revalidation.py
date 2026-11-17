@@ -1,5 +1,7 @@
 import unittest
+from copy import deepcopy
 from lab.revalidation import conservative_select
+from scripts.summarize_revalidation import exact_sign_flip, rates
 
 
 class ConservativeGateTest(unittest.TestCase):
@@ -11,7 +13,8 @@ class ConservativeGateTest(unittest.TestCase):
                          applicability='condition', satisfied_when='pass', violated_when='fail',
                          unknown_when='no evidence', evidence_needed='evidence')
         self.old = {'criteria': [criterion]}
-        self.new = {'criteria': [dict(criterion, text='Revised condition')]}
+        self.new = deepcopy(self.old)
+        self.new['criteria'][0]['text']='Revised condition'
 
     def run_gate(self, before, after, labels):
         reference = [{'trajectory_id': str(i), 'requirement_id': 'R1', 'state': s}
@@ -39,6 +42,25 @@ class ConservativeGateTest(unittest.TestCase):
 
     def test_missing_prediction_fails_closed(self):
         self.assertEqual(self.run_gate(['violated'], [], ['satisfied'])['selected'], 'F')
+
+
+class MeasurementTest(unittest.TestCase):
+    def test_four_task_clusters_cannot_give_five_percent_p(self):
+        self.assertEqual(exact_sign_flip([.1,.1,.1,.1]),.125)
+
+    def test_ties_do_not_become_improvement(self):
+        self.assertEqual(exact_sign_flip([0,0,0,0]),1)
+
+    def test_abstentions_and_missing_do_not_hide_misses(self):
+        cells=[{'reference':'violated','prediction':'unknown'},
+               {'reference':'violated','prediction':None},
+               {'reference':'satisfied','prediction':'violated'},
+               {'reference':'na','prediction':'na'}]
+        result=rates(cells)
+        self.assertEqual(result['miss_rate'],1)
+        self.assertEqual(result['false_violation_rate'],.5)
+        self.assertEqual(result['agreement'],.25)
+        self.assertEqual(result['missing_predictions'],1)
 
 
 if __name__ == '__main__':
