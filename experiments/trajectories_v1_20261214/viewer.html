@@ -1,0 +1,100 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>AutoRubric · 真实轨迹及首轮盲评</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#142e36;font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#123541;color:#fff;padding:38px 0}main,header div{width:min(1080px,93%);margin:auto}
+h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(26px,4vw,39px)}h2{font-size:22px}h3{font-size:16px}
+header small{color:#9addc6;letter-spacing:.14em}header p{color:#dfefed;max-width:840px}
+section{margin:20px 0;padding:clamp(15px,3vw,27px);background:white;border:1px solid #d6e0de;border-radius:14px}
+small,b,a,summary{color:#076c5c}a{overflow-wrap:anywhere}small,summary{font-weight:600}summary{cursor:pointer}
+span,.muted,footer{color:#50646a;font-size:14px}.bad{color:#a24525}.ok{color:#00735e}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}.panel{border:1px solid #d3e0df;border-radius:10px;padding:15px;min-width:0;overflow-wrap:anywhere}
+.note{background:#e6f4f0;border-radius:8px;padding:12px 14px;margin:12px 0}.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}
+button,select{padding:8px 11px;border-radius:8px;border:1px solid #b5c6c6;font:inherit;font-size:14px;cursor:pointer;background:white;color:#174052;max-width:100%}button:hover{background:#e8f4f1}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:9px;border-bottom:1px solid #e0e9e6}th{color:#536971;font-size:14px}td{font-size:15px}td:first-child,th:first-child{padding-left:0}
+code,pre{font:13px/1.62 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}pre{max-height:420px;overflow:auto;background:#f1f5f5;border-radius:6px;padding:10px}
+details{margin-top:10px}ol{padding-left:20px}li{margin-bottom:5px}footer{margin:15px 0 36px}.scroll{overflow:auto}
+@media(max-width:650px){.grid{grid-template-columns:1fr}header{padding:21px 0}th,td{font-size:13px;padding:8px 4px}h2{font-size:20px}}
+</style>
+<header><div><small>AUTORUBRIC　 /　 TRAJECTORIES V1　　 2026.12.14</small>
+<h1>真实轨迹对照与盲评</h1>
+<p>已核对 1,477 道题、14,770 条执行轨迹，共 321,148 轮。这里可以对照同一道题的两次实际执行，也可以逐题查看评分准则和独立评委的判断。</p></div></header>
+<main>
+<section>
+<small>01　/　执行对照</small><h2>同一道题，哪些操作不同？</h2>
+<div class="controls"><select id="group" aria-label="筛选"><option value="tau">客服 · 82 对</option><option value="same">客服 · 工具序列相同的 8 对</option><option value="web">网页 · 80 对</option></select>
+<select id="task" aria-label="题号"></select><button id="next">下一题</button><button id="toggle">展开两条轨迹</button></div>
+<div class="note" id="reason"></div>
+<div class="grid" id="comparison"></div>
+<p id="source" class="muted"></p>
+</section>
+<section><small>02　/　真实留出轨迹</small><h2>同一批客服任务，三种方法判对多少条？</h2>
+<p>先固定 4 道航空题和 12 道零售题，每道题留出 Qwen3.8-27B 的一次执行。生成规则和执行评审使用独立的 Codex 会话。两组准则都从五条无标签示例生成。</p>
+<table><thead><tr><th>判断条件</th><th>判对</th><th>正例识别</th><th>反例识别</th><th>低把握</th></tr></thead><tbody id="scores"></tbody></table>
+<p class="note">五模型准则多判对 1 条，差异来自零售第 80 题。三个评委都对此题标注低把握。它的数据库终态可以复现，但邮箱被遮罩，有一次查询无法完整核对。只看其余 15 题，三组都判对了 13 条。</p>
+<div class="controls"><select id="trial" aria-label="盲评题号"></select><button id="nextTrial">下一条</button><a id="raw"></a></div>
+<div id="target" class="note"></div><div id="votes"></div>
+<p class="muted">对比的是与环境终态和必答片段判定的一致程度。严格字段匹配可能漏掉等价表达。16 题用于初步验证，每条只判断一次。</p>
+</section>
+<section><small>03　/　候选池</small><h2>同样拿五条轨迹，有多少题同时出现正例和反例？</h2>
+<table><thead><tr><th>任务范围</th><th>多模型</th><th>单模型五次</th><th>相差</th></tr></thead><tbody>
+<tr><td>客服 · 121 题</td><td>69 题</td><td>49 题</td><td>16.5 个百分点</td></tr>
+<tr><td>网页 · 197 题</td><td>75 题</td><td>35 题</td><td>20.3 个百分点</td></tr>
+</tbody></table><p class="muted">客服只计正常结束且未转人工的记录。网页只看可用文本验收的题，截断或答案脱敏的执行不计正反例。两池共享一次首试，覆盖率与评分准确率分别统计。</p>
+<p>代码任务有 5,000 条轨迹，1,538 条包含补丁。其中 1,380 条至少修改了一个官方修复涉及的文件。尚未运行测试。</p>
+</section>
+<footer>本地复核页面 · 仅在本机查看。原始 JSON 链接依赖同级 runs 目录。含已做局部遮罩的基准对话，勿将本页交给盲评员或公开发布。</footer>
+</main>
+<script>
+const payload=/*payload*/null;
+const $=id=>document.getElementById(id);
+const titles={direct:'直接判断',A:'五模型准则',B:'单模型准则'};
+const create=(parent,tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;parent.appendChild(n);return n};
+const raw=(node,key)=>{node.href='runs/'+encodeURIComponent(key)+'.json';node.target='_blank';node.rel='noopener';node.textContent='查看原始 JSON'};
+const label=v=>Number(v)?'通过':'未通过';
+const next=id=>{$(id).selectedIndex=($(id).selectedIndex+1)%$(id).length;$(id).onchange()};
+function draw(){
+ const r=payload.pairs.find(r=>r.task_id===$('task').value),tau=r.task_id.startsWith('tau-');
+ const reason=({'db':'数据库终态不一致','db|reply':'终态和必答片段均不匹配','reply':'未命中必答片段'})[r.failed_check]||'最终答复未满足官方文本验收条件';
+ let msg='未通过记录的原因是'+reason+'。';
+ if(r.diff)msg+='两条执行的工具序列相同。'+r.diff.map(([i,keys])=>'第 '+i+' 个工具的 '+keys.join('、')+' 参数不同。').join('');
+ if(tau && (!+r.state_replayed_both||!+r.receipts_visible_both))msg+='部分输入被遮罩，无法完整复现两条路径。';
+ $('reason').textContent=msg;$('comparison').replaceChildren();$('toggle').textContent='展开两条轨迹';
+ for(const k of ['pass','fail']){
+ const div=create($('comparison'),'div',undefined,'panel');
+ create(div,'h3',(k==='pass'?'通过':'未通过')+'　'+r[k+'_model'].split('/').pop(),k==='pass'?'ok':'bad');
+ create(div,'p',r[k+'_job'],'muted');
+ create(div,'code',r[k+'_path'].join(' → ')||'没有成功提交的工具调用');
+ const dt=create(div,'details');create(dt,'summary',tau?'对话与工具回执':'已接受的网页动作');
+ create(dt,'pre',r[k+'_visible']);raw(create(div,'a'),r[k+'_job']);
+ }
+ $('source').textContent=tau?'仅展示经过结果核对的同题支持记录。拒绝的动作以标记代替，长重复文本引用同条记录的行号。':'网页只按可见终答核对。页面观测和未执行的尝试保留在原始 JSON 中。';
+}
+function filter(){
+ const mode=$('group').value;
+ $('task').replaceChildren();
+ for(const r of payload.pairs)if(mode==='same'?+r.same_tools:r.task_id.startsWith(mode+'-'))$('task').add(new Option(r.task_id,r.task_id));
+ if(mode!=='web')$('task').value='tau-retail-15';draw();
+}
+$('group').onchange=filter;$('task').onchange=draw;$('next').onclick=()=>next('task');
+$('toggle').onclick=()=>{const all=[...document.querySelectorAll('#comparison details')],open=all.some(d=>!d.open);all.forEach(d=>d.open=open);$('toggle').textContent=open?'折叠两条轨迹':'展开两条轨迹'};
+for(const r of payload.summary.filter(r=>r.subset==='pilot')){
+ const tr=create($('scores'),'tr');
+ for(const v of [titles[r.arm],r.correct+'/'+r.n,r.tp+'/'+(+r.tp + +r.fn),r.tn+'/'+(+r.tn + +r.fp),r.uncertain])create(tr,'td',v);
+}
+function trial(){
+ const r=payload.pilot.find(r=>r.topic===$('trial').value);
+ $('target').textContent='环境参考判定为'+label(r.target)+'。'+(+r.strict?'终态可重放，可见回执已核对。':'部分遮罩字段限制重放，按归档终态及回复核验。');
+ raw($('raw'),r.query);$('votes').replaceChildren();
+ for(const a of ['direct','A','B']){
+ const v=payload.votes[a][r.topic];const box=create($('votes'),'div',undefined,'panel');
+ create(box,'h3',titles[a]+'　'+label(r[a])+(v.uncertain?' · 低把握':''),r.target===r[a]?'ok':'bad');create(box,'div',v.evidence);
+ if(a!=='direct'){const d=create(box,'details');create(d,'summary','查看生成的准则');const ol=create(d,'ol');for(const s of payload.rules[a][r.topic])create(ol,'li',s)}
+ }
+}
+for(const q of payload.pilot)$('trial').add(new Option(q.task_id,q.topic));
+$('trial').value=payload.pilot.find(q=>q.task_id==='tau-retail-80').topic;
+$('trial').onchange=trial;$('nextTrial').onclick=()=>next('trial');filter();trial();
+</script></html>
