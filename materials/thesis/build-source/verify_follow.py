@@ -30,10 +30,18 @@ for g,net in [('tau',2),('web',9),('coding',4)]:
  assert int(fscores[g,'FT']['correct'])-int(fscores[g,'FM']['correct'])==net
 for k,n in [('fp',7),('fn',8)]:
  assert int(fscores['all','FM'][k])-int(fscores['all','FT'][k])==n
-for k,task,spot,ans in [('c5f84576','django__django-15127',1,'0'),('47940201','web-318',1,'1')]:
+# The six source records are inside the evidence volumes on a fresh clone.
+sys.path.insert(0, str(E.parent / 'handoff'))
+from restore import read_response_records
+examples = [('c5f84576','django__django-15127',1,'0'),('47940201','web-318',1,'1')]
+def record_path(key, stage):
+ return (V.relative_to(E.parent)/'private/post/responses'/stage/(pred[key]['batch']+'.json')).as_posix()
+records = read_response_records(record_path(key, stage) for key, *_ in examples
+                                for stage in ('fresh','masked','FT'))
+for k,task,spot,ans in examples:
  assert actual[k]['task']==task and actual[k]['target']==ans
  def post(stage):
-  return rd('private/post/responses/'+stage+'/'+pred[k]['batch']+'.json')['data'][k]
+  return records[record_path(k,stage)]['data'][k]
  fr=post('fresh')['checks'];ma=post('masked')['checks']
  assert len(ma)==4 and len(fr)==4+int(ans=='0')
  assert (fr[:spot]+fr[spot+1:])==(ma if ans=='0' else ma[:spot]+ma[spot+1:])

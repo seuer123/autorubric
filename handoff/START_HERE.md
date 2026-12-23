@@ -11,7 +11,7 @@ git clone https://github.com/seuer123/autorubric.git
 cd autorubric
 ```
 
-日常工作跟随 `main`。要核对 2026 年 12 月 23 日的原始交接版本，可在另一目录执行 `git clone --branch handoff-20261223 https://github.com/seuer123/autorubric.git autorubric-20261223`。
+日常工作跟随 `main`。要核对 2026 年 12 月 23 日的原始交接版本，可在另一目录执行 `git clone --branch handoff-20261223-v2 https://github.com/seuer123/autorubric.git autorubric-20261223`。
 
 1. 打开仓库根目录，保持 `experiments`、`materials`、`trajectory_pipeline` 和 `handoff` 的相对位置。使用 Windows 时，推荐在 WSL 的 Linux 文件系统下工作，以保留换行符与文件名。
 2. 在 Codex 中选择该目录，向新会话发送下面这段话。
@@ -21,7 +21,7 @@ cd autorubric
 
 ## 离线复算
 
-已验证的环境为 Python 3.13.4 与 NumPy 2.5.5。在克隆后的根目录执行。机器有多个 Python 版本时，把 `python3` 换为 Python 3.13 的命令。除首次安装 NumPy 外，以下流程不需要网络。默认路径不调用模型。
+已验证的环境为 Python 3.13.4 与 NumPy 2.5.5。在克隆后的根目录执行。机器有多个 Python 版本时，把 `python3` 换为 Python 3.13 的命令。除首次安装 NumPy 外，以下流程不需要网络。基础校验和恢复要求 Python 3.11 或以上版本，默认路径不调用模型。
 
 ```sh
 git status --short
@@ -29,7 +29,7 @@ python3 -B handoff/check.py --paper
 python3 -B handoff/restore.py --verify
 ```
 
-第一项校验从逐实例预测和独立真值计算结果，检查同一实例的历史轨迹与待评轨迹分工、样本量、代码封存摘要、论文引用和表格，并校验[历史材料包及其中的 174 个文件](../materials/history/)。第二项校验分卷大小、分卷哈希和拼接后的 SHA-256。只看答案时无需展开数据。
+第一项校验从逐实例预测和独立真值计算结果，检查同一实例的历史轨迹与待评轨迹分工、样本量、代码封存摘要、论文引用和表格，并校验[历史材料包及其中的 174 个文件](../materials/history/)。第二项校验分卷大小、分卷哈希和拼接后的 SHA-256。首次复核时，程序直接从归档中读取论文两个实例所用的 6 份原始回答，无需预先展开数据。已解压的记录会先与校验清单比对，发现不一致时会停止。
 
 ```sh
 python3 -m venv .venv
@@ -57,6 +57,7 @@ git status --short
 
 ```sh
 .venv/bin/python -B -m unittest discover -s tests -v
+.venv/bin/python -B -m unittest discover -s handoff -v
 .venv/bin/python -B -m unittest discover -s trajectory_pipeline -t . -v
 .venv/bin/python -B server.py
 ```

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -73,6 +74,50 @@ def members(name, data):
     require(len(items) == data["count"] and sum(s["bytes"] for s in items.values()) == data["expanded_size"],
             f"Unexpected original file count or size: {name}")
     return items
+
+def read_response_records(names):
+    """Read selected saved responses, even in a checkout with no expanded data."""
+    wanted = set(names)
+    data = read(ARCHIVES / "manifest.json")["sets"]["evidence"]
+    index = members("evidence", data)
+    records = {}
+    prefix = "experiments/astra_v3_20261220/private/post/responses/"
+
+    def accept(key, raw):
+        expected = index[key]
+        require(len(raw) == expected["bytes"] and
+                hashlib.sha256(raw).hexdigest() == expected["sha256"], f"Response mismatch: {key}")
+        records[key] = json.loads(raw)
+
+    for key in sorted(wanted):
+        require(key.startswith(prefix) and key.endswith(".json") and key in index,
+                f"Unknown response: {key}")
+        local = safe_path(ROOT, key)
+        if local.exists():
+            require(local.is_file() and local.stat().st_size == index[key]["bytes"],
+                    f"Response mismatch: {key}")
+            accept(key, local.read_bytes())
+
+    missing = wanted.difference(records)
+    if missing:
+        # The evidence bundle is 28.7 MB. Inspect the few required records in memory.
+        with io.BytesIO() as packed:
+            verify_parts("evidence", data, packed)
+            packed.seek(0)
+            with tarfile.open(fileobj=packed, mode="r|gz") as archive:
+                for entry in archive:
+                    key = entry.name
+                    if key not in missing:
+                        continue
+                    require(entry.isreg() and not entry.sparse and entry.size == index[key]["bytes"],
+                            f"Unexpected response entry: {key}")
+                    with archive.extractfile(entry) as stream:
+                        accept(key, stream.read())
+                    missing.remove(key)
+                    if not missing:
+                        break
+        require(not missing, f"Missing response records: {sorted(missing)}")
+    return records
 
 def place(src, dest, sha):
     if dest.exists():

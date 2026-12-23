@@ -8,7 +8,7 @@
 
 ## 接手工作
 
-从 [seuer123/autorubric](https://github.com/seuer123/autorubric) 克隆后，在仓库根目录运行以下命令。推荐 Python 3.13，基础校验只用标准库。
+从 [seuer123/autorubric](https://github.com/seuer123/autorubric) 克隆后，在仓库根目录运行以下命令。使用 Python 3.11 或更新版本，推荐 Python 3.13。基础校验只用标准库。
 
 ```sh
 python3 -B handoff/check.py --paper
