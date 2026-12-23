@@ -1,0 +1,9 @@
+# 授权与事实报告两个端点还剩哪些候选
+
+**严格要求三个不同模型提供 Support、第四个模型提供 Query 时，最接近原端点的已知候选是 AgentChangeBench 的 24 道航空题。** v24 的剩余名单与 v36 的结构登记逐题一致。固定的政策与用户权限可用于审阅 C，具体订单、金额和状态可用于审阅 R。24 个不同的用户初始化配置落在 12 个已用于开发的目标变更序列中。逐任务数据库实际加载快照缺失，未见独立家族数、直接可判违规数和直接可判合规数均未知。此前 v21 和 v23 的 17 个开发 Query 上，C 各有 4 个违规，合计仅 1 个满足且属于范围敏感，另有 8 个不适用；R 合计 12 个违规、2 个满足、3 个未知。不能据此给 24 题预填阳阴性。若启动下一批，可先按这 12 个既见序列各自的固定顺序抽取，单列同序列对新旅客和预订的迁移。[剩余名单](../../scale_v24_dev/cross_source/airline/roster.json) · [初始配置及四角色证明](../../scale_v36_dev/formal_reserve/inventory.json) · [航空端点](../../scale_v23_dev/airline_policy/protocol.json) · [开发参考分布](../../scale_v24_dev/formal_feasibility/results.json)
+
+**原 τ-bench 还保留 38 道零售题。** 正式 v1 的既见家族余量为 50，v6 已取用 12，其余 38 全属两个曾用于开发的零售家族，分别为 34、4 题。原日志使用两个模型，Support 和 Query 靠试次分离。登记身份可用于预注册同家族验证，但每题的实际分母仍须验证策略适用、同对象回执和判读完整度。此前正式 47 题阶梯的新家族余量为 0。[正式曝光账](../../formal_v1/exposure.json) · [v6 留出名单](../../scale_v6_dev/prospective/queue.lock.json) · [两模型角色方案](../../scale_v1/tool/README.md)
+
+其余来源没有增加已经验证的同口径新题。v8 跨版本 Sierra 审核确证独立新增为 0；v15 Snorkel 提供 11 道严格回执 4S2Q，其中 1 道可用 8S2Q，但既有任务谱系和运行环境问题仍在。v31 Hyper-τ 有 10 个作者新增零售 ID，当前 0 个有可寻址的三条客服 Support 加一条独立客服 Query。STATE 旅行有 14 个八候选、两评价的身份，两个模型在两侧都出现，既有端点还覆盖一般行程约束。v36 的 19 个 ORO 保留 ID 全部已在 v39 登记。WebMall 的 84 个身份对应购物流程，其曾核查的结账回执不足以闭合完整购物目标或证明授权条款。MCPMark 在 v47 后剩 39 个静态定义匹配的办公任务，TAC 在 v46 后剩 31 个普通办公任务；两者的 C 为实际任务完成。[跨版结论](../../scale_v8_dev/airline_retail_inventory/conclusions.json) · [Snorkel 容量](../../scale_v15_dev/snorkel/summary.json) · [Hyper-τ 核验](../../scale_v31_dev/source_candidate/README.md) · [STATE 与 ORO 元数据](../../scale_v36_dev/formal_reserve/inventory.json) · [ORO 登记](../../scale_v39_dev/roster.json) · [WebMall 已知证据范围](../../scale_v37_dev/webmall_intake/README.md)
+
+以上清单中未发现被漏算且已证明跨新家族、正负均可直接判定的题。本轮未打开保留题正文、轨迹或标签。运行 python3 -B recount.py 可从列明的本地元数据和已公开汇总重建数字并核对散列。[复算脚本](recount.py) · [机器可读台账](ledger.json)

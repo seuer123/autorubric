@@ -1,0 +1,24 @@
+diff --git a/astropy/coordinates/sky_coordinate.py b/astropy/coordinates/sky_coordinate.py
+index ab475f7d0..64ae13b30 100644
+--- a/astropy/coordinates/sky_coordinate.py
++++ b/astropy/coordinates/sky_coordinate.py
+@@ -871,6 +871,19 @@ class SkyCoord(ShapedLikeNDArray):
+         Overrides getattr to return coordinates that this can be transformed
+         to, based on the alias attr in the primary transform graph.
+         """
++        # If the attribute is a descriptor (e.g. property) in a subclass, let
++        # its AttributeError propagate instead of raising our own.
++        # This is needed because when a property raises AttributeError, Python
++        # calls __getattr__. Without this check, we would raise a misleading
++        # error message.
++        for cls in self.__class__.__mro__:
++            if attr in cls.__dict__:
++                descriptor = cls.__dict__[attr]
++                if hasattr(descriptor, '__get__'):
++                    # This is a descriptor, try to access it and let any
++                    # AttributeError propagate
++                    return object.__getattribute__(self, attr)
++        
+         if "_sky_coord_frame" in self.__dict__:
+             if self._is_name(attr):
+                 return self  # Should this be a deepcopy of self?

@@ -60,6 +60,12 @@ class Handler(BaseHTTPRequestHandler):
                 result=read_json(ROOT/'research'/name)
                 if result is None:return self.respond({'error':'not_ready','message':'中文材料尚未准备完成。'},503)
                 return self.respond(result)
+            if path=='/api/web-pilot':
+                from lab.pilot_view import web_overview
+                try:
+                    return self.respond(web_overview(ROOT))
+                except FileNotFoundError:
+                    return self.respond({'error':'not_ready','message':'网页实验材料尚未就绪。'},503)
             if path=='/api/coding-pilot':
                 from lab.pilot_view import overview
                 return self.respond(overview(ROOT))

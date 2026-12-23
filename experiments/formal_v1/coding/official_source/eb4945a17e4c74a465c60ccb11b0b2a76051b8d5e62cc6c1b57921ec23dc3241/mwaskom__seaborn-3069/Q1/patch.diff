@@ -1,0 +1,31 @@
+diff --git a/seaborn/_core/plot.py b/seaborn/_core/plot.py
+index 4f0290a4..4a63a281 100644
+--- a/seaborn/_core/plot.py
++++ b/seaborn/_core/plot.py
+@@ -1644,6 +1644,26 @@ class Plotter:
+                         hi = cast(float, hi) + 0.5
+                     ax.set(**{f"{axis}lim": (lo, hi)})
+ 
++                # Handle Nominal scales
++                if axis_key in self._scales:
++                    from seaborn._core.scales import Nominal
++                    scale = self._scales[axis_key]
++                    if isinstance(scale, Nominal):
++                        # Only set limits if user hasn't specified them
++                        if axis_key not in p._limits:
++                            # Get the number of categories from ticks
++                            n = len(getattr(ax, f"get_{axis}ticks")())
++                            if n > 0:
++                                # Set limits to +/- 0.5 from first and last tick
++                                if axis == "x":
++                                    ax.set_xlim(-0.5, n - 0.5, auto=None)
++                                else:
++                                    # For y axis, invert by setting limits in reverse order
++                                    ax.set_ylim(n - 0.5, -0.5, auto=None)
++                        
++                        # Disable grid for this axis
++                        getattr(ax, f"{axis}axis").grid(False)
++
+         engine_default = None if p._target is not None else "tight"
+         layout_engine = p._layout_spec.get("engine", engine_default)
+         set_layout_engine(self._figure, layout_engine)

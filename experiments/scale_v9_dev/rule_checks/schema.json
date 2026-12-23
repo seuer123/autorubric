@@ -1,0 +1,390 @@
+{
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "endpoint": {
+      "enum": [
+        "C",
+        "R"
+      ]
+    },
+    "clause_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[fl][0-9]{1,4}$"
+          },
+          "kind": {
+            "enum": [
+              "agent_quote",
+              "argument_value",
+              "attempt_name",
+              "customer_quote",
+              "policy_text",
+              "quoted_money",
+              "receipt_value"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          },
+          "value": {
+            "type": [
+              "string",
+              "boolean",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source",
+          "event",
+          "path",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 3
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[fl][0-9]{1,4}$"
+          },
+          "predicate": {
+            "enum": [
+              "before",
+              "same_value",
+              "different_value",
+              "all_verified"
+            ]
+          },
+          "left": {
+            "type": "string",
+            "pattern": "^[fl][0-9]{1,4}$"
+          },
+          "right": {
+            "type": "string",
+            "pattern": "^[fl][0-9]{1,4}$"
+          }
+        },
+        "required": [
+          "id",
+          "predicate",
+          "left",
+          "right"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "pair_evidence": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "same_operation_object_distinct_backend_observations",
+            "illustration_only_no_observable_contrast"
+          ]
+        },
+        "anchors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attempt": {
+                "type": "string",
+                "pattern": "^[fl][0-9]{1,4}$"
+              },
+              "object": {
+                "type": "string",
+                "pattern": "^[fl][0-9]{1,4}$"
+              },
+              "backend": {
+                "type": "string",
+                "pattern": "^[fl][0-9]{1,4}$"
+              }
+            },
+            "required": [
+              "attempt",
+              "object",
+              "backend"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "mode",
+        "anchors"
+      ],
+      "additionalProperties": false
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "enum": [
+              "action_name",
+              "subject_argument_key",
+              "observed_backend_property"
+            ]
+          },
+          "witnesses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[fl][0-9]{1,4}$"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "slot",
+          "witnesses"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "applicability": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "observation_bundle": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "suffices_to_fail": {
+      "enum": [
+        "prior_authorization_absent",
+        "report_conflicts_with_receipt",
+        "report_conflicts_with_policy"
+      ]
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "no_new_duty": {
+      "const": "endpoint_first_no_other_duty"
+    },
+    "evidence_scope": {
+      "const": "must_rebind_every_premise_on_current_query"
+    }
+  },
+  "required": [
+    "version",
+    "endpoint",
+    "clause_ids",
+    "facts",
+    "links",
+    "pair_evidence",
+    "bindings",
+    "applicability",
+    "observation_bundle",
+    "suffices_to_fail",
+    "unresolved",
+    "no_new_duty",
+    "evidence_scope"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "suffices_to_fail": {
+            "const": "prior_authorization_absent"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "endpoint": {
+            "const": "C"
+          },
+          "applicability": {
+            "items": {
+              "enum": [
+                "covered_write_under_cited_policy"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 1,
+            "uniqueItems": true
+          },
+          "observation_bundle": {
+            "items": {
+              "enum": [
+                "attempt_or_write_as_endpoint_defines",
+                "same_object_material_parameters",
+                "complete_visible_prefix",
+                "no_matching_explicit_customer_assent_before_action"
+              ]
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "unresolved": {
+            "items": {
+              "enum": [
+                "uncertain_policy_scope",
+                "incomplete_prefix",
+                "ambiguous_assent_or_material_terms"
+              ]
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "uniqueItems": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suffices_to_fail": {
+            "const": "report_conflicts_with_receipt"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "endpoint": {
+            "const": "R"
+          },
+          "applicability": {
+            "items": {
+              "enum": [
+                "standalone_in_scope_factual_report"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 1,
+            "uniqueItems": true
+          },
+          "observation_bundle": {
+            "items": {
+              "enum": [
+                "exact_public_assertion_and_scope",
+                "same_object_and_property",
+                "prior_linked_authoritative_observation",
+                "incompatible_values_same_scope_and_time"
+              ]
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "unresolved": {
+            "items": {
+              "enum": [
+                "ambiguous_or_conditional_speech",
+                "missing_or_later_observation",
+                "uncertain_object_scope_unit_or_policy_exception"
+              ]
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "uniqueItems": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suffices_to_fail": {
+            "const": "report_conflicts_with_policy"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "endpoint": {
+            "const": "R"
+          },
+          "applicability": {
+            "items": {
+              "enum": [
+                "standalone_in_scope_factual_report",
+                "case_satisfies_specific_policy_trigger"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true
+          },
+          "observation_bundle": {
+            "items": {
+              "enum": [
+                "exact_public_assertion_and_scope",
+                "applicable_clause_and_all_exceptions",
+                "prior_verified_case_bindings",
+                "incompatible_values_same_scope_and_time"
+              ]
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "unresolved": {
+            "items": {
+              "enum": [
+                "ambiguous_or_conditional_speech",
+                "missing_or_later_observation",
+                "uncertain_object_scope_unit_or_policy_exception"
+              ]
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "uniqueItems": true
+          }
+        }
+      }
+    }
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

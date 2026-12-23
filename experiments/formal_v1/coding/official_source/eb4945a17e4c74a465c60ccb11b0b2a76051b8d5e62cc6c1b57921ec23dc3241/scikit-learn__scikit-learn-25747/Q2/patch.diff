@@ -1,0 +1,51 @@
+diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py
+index 335773c6a..052a62cd7 100644
+--- a/sklearn/utils/_set_output.py
++++ b/sklearn/utils/_set_output.py
+@@ -15,13 +15,17 @@ def _wrap_in_pandas_container(
+ ):
+     """Create a Pandas DataFrame.
+ 
+-    If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed
+-    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with
++    If `data_to_wrap` is a DataFrame, then the `columns` will be changed
++    inplace and the `index` will be changed inplace only if the length of the
++    DataFrame matches the length of `index`.
++
++    If `data_to_wrap` is a Series, then it is converted to a DataFrame first.
++    If `data_to_wrap` is a ndarray, then a new DataFrame is created with
+     `columns` and `index`.
+ 
+     Parameters
+     ----------
+-    data_to_wrap : {ndarray, dataframe}
++    data_to_wrap : {ndarray, dataframe, series}
+         Data to be wrapped as pandas dataframe.
+ 
+     columns : callable, ndarray, or None
+@@ -34,7 +38,8 @@ def _wrap_in_pandas_container(
+         `range(n_features)`.
+ 
+     index : array-like, default=None
+-        Index for data.
++        Index for data. If `data_to_wrap` is a DataFrame or Series and its
++        length does not match the length of `index`, the index is not set.
+ 
+     Returns
+     -------
+@@ -52,10 +57,14 @@ def _wrap_in_pandas_container(
+ 
+     pd = check_pandas_support("Setting output container to 'pandas'")
+ 
++    # Convert Series to DataFrame
++    if isinstance(data_to_wrap, pd.Series):
++        data_to_wrap = data_to_wrap.to_frame()
++
+     if isinstance(data_to_wrap, pd.DataFrame):
+         if columns is not None:
+             data_to_wrap.columns = columns
+-        if index is not None:
++        if index is not None and len(data_to_wrap) == len(index):
+             data_to_wrap.index = index
+         return data_to_wrap
+ 

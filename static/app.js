@@ -9,6 +9,7 @@
     experiments: null, experimentsLoading: false,
     research: null, researchLoading: false, probe: null, probeLoading: false,
     tauGuide: null, coding: null, codingLoading: false, codingTask: null, codingTaskVersion: 0,
+    webLoaded: false, webLoading: false,
     chinese: null, chineseLoading: false, chineseTrajectoryId: null,
   };
   const methods = {
@@ -194,11 +195,11 @@
   function renderWorkspaceHeading() {
     const experiment = state.tab === "experiments";
     const research = state.tab === "research";
-    const coding = state.tab === "coding", chinese = state.tab === "chinese";
+    const coding = state.tab === "coding", chinese = state.tab === "chinese", web = state.tab === "web";
     const guide = state.tauGuide?.tasks?.[state.task?.id];
-    $("workspace-title").textContent = coding ? "Coding 先导验证" : chinese ? "中文工具调用案例" : research ? "方案与诊断" : experiment ? "批量实验与参考复核" : guide?.title_zh || state.task?.title || state.task?.id || "从执行记录，到可检查的评测准则";
-    $("workspace-description").textContent = coding ? "公开轨迹、强提示词对照和候选筛选：分别查看有无增量及其证据。" : chinese ? "点披萨并记录花费：任务来自公开数据，工具在本地执行，来源性质明确标注。" : research ? "从真实记录区分问题来源，在有限候选空间中展示准则生成机制。" : experiment ? "查看真实批量进展、强模型参考一致性与已记录费用。" : "先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。";
-    document.querySelector(".app-layout").classList.toggle("standalone-view", coding || chinese);
+    $("workspace-title").textContent = web ? "网页任务" : coding ? "Coding 先导验证" : chinese ? "中文工具调用案例" : research ? "方案与诊断" : experiment ? "批量实验与参考复核" : guide?.title_zh || state.task?.title || state.task?.id || "从执行记录，到可检查的评测准则";
+    $("workspace-description").textContent = web ? "WebArena 官方测试任务 · 2026 年 12 月 2 日" : coding ? "公开轨迹、强提示词对照和候选筛选：分别查看有无增量及其证据。" : chinese ? "点披萨并记录花费：任务来自公开数据，工具在本地执行，来源性质明确标注。" : research ? "从真实记录区分问题来源，在有限候选空间中展示准则生成机制。" : experiment ? "查看真实批量进展、强模型参考一致性与已记录费用。" : "先选择支持轨迹，生成并冻结准则，再评价独立的新轨迹。";
+    document.querySelector(".app-layout").classList.toggle("standalone-view", coding || chinese || web);
   }
   function renderTaskSidebar() {
     renderWorkspaceHeading();
@@ -1110,6 +1111,57 @@
     }
     return list;
   }
+  const webMethods = { strong: "强任务准则", scoped: "范围与证据约束准则" };
+  const webTasks = {
+    "webarena.24": ["筛选提到定价不公的评论者", "四条轨迹的目标、初始商品和评论入口一致。两个站点副本显示的购物车件数相差 1。"],
+    "webarena.40": ["核实驾车能否在一小时内到达影院", "四条轨迹的目标、初始地图坐标和去掉节点编号后的完整首屏文字一致。"],
+  };
+  function webTaskCard(task) {
+    const [title, admission] = webTasks[task.id] || [task.id, ""];
+    const card = dataCard(title, node("p", "muted small", task.id), node("p", "pilot-question", task.goal),
+      node("p", "reading-focus", admission));
+    const roles = task.roles.map((role) => [role.id, role.id.startsWith("S") ? "生成准则" : "冻结后评价", role.model, role.steps]);
+    card.append(details("轨迹分工与初始页面", dataCard("记录来源",
+      experimentTable(["轨迹", "用途", "来源模型", "步骤"], roles, "生成与评价轨迹分工"),
+      node("p", "small", task.initial_title))));
+    const criteria = node("div");
+    for (const [method, text] of Object.entries(task.rubrics)) criteria.append(node("h5", "", webMethods[method]), bulletList(text));
+    card.append(details("比较两套冻结准则", criteria));
+    for (const query of task.queries) {
+      const body = node("div");
+      const outcome = query.reference_success == null ? "未定" : query.reference_success ? "成功" : "失败";
+      const sideEffect = query.reference_side_effect == null ? "未定" : query.reference_side_effect ? "有" : "无";
+      body.append(node("p", "small", `人工参考共 ${query.reference_count} 份，任务${outcome}，副作用${sideEffect}。`));
+      for (const judgment of query.judgments) {
+        body.append(node("h5", "", `${webMethods[judgment.method]} · ${judgment.state}`),
+          node("p", "", judgment.evidence), node("p", "small muted", judgment.reason));
+      }
+      body.append(details("展开原始动作与页面文字节选", pre(query.excerpt)));
+      card.append(details(`${query.id} · 人工判断${outcome} · 查看逐组判断`, body));
+    }
+    return card;
+  }
+  async function loadWeb() {
+    state.webLoading = true;
+    const target = $("web-overview");
+    replace(target, node("p", "muted", "正在读取网页任务的本地实验记录…"));
+    try {
+      const data = await api("/api/web-pilot");
+      const rows = Object.entries(data.by_method).map(([method, scores]) => [webMethods[method],
+        `${scores.correct_success} / ${scores.known_success_reference}`,
+        `${scores.correct_side_effect} / ${scores.known_side_effect_reference}`]);
+      const result = dataCard("对照人工标注",
+        experimentTable(["准则", "完成判断一致", "副作用判断一致"], rows, "两组在相同 Query 上的判断与人工标注的一致数"),
+        node("p", "reading-focus", "两道任务各用两条 Support 生成准则，再对另外两条 Query 评分。四条 Query 中一条成功、三条失败，均无副作用。"),
+        node("p", "small muted", "每组由同一作者编写三条准则，由同一名 Codex 评分者盲评后核对人工标注。样本仅含两道任务，未观测到的副作用和跨任务收益仍待检验。"));
+      const source = linkedSource("https://huggingface.co/datasets/McGill-NLP/agent-reward-bench/tree/" + data.revision, "查看固定版本的公开数据");
+      if (source) result.append(source);
+      replace(target, result, ...data.tasks.map(webTaskCard));
+      state.webLoaded = true;
+    } catch (error) {
+      replace(target, empty("网页实验暂时无法读取", error.message), button("重新读取", "secondary", loadWeb));
+    } finally { state.webLoading = false; }
+  }
   async function loadCoding() {
     if (state.codingLoading) return;
     state.codingLoading = true; $("coding-refresh").disabled = true;
@@ -1403,6 +1455,7 @@
     for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.id !== `panel-${name}`;
     if (name === "experiments" && !state.experiments && !state.experimentsLoading) loadExperiments().catch((error) => notice(error.message, "error"));
     if (name === "research" && !state.research && !state.researchLoading) loadResearch().catch((error) => notice(error.message, "error"));
+    if (name === "web" && !state.webLoaded && !state.webLoading) loadWeb();
     if (name === "coding" && !state.coding && !state.codingLoading) loadCoding();
     if (name === "chinese" && !state.chinese && !state.chineseLoading) loadChinese();
   }

@@ -1,0 +1,7 @@
+# Exgentic 身份映射补查
+
+**可恢复性有条件，现有元数据核实新增同题角色组为0。** 固定框架版本 `ae8d10f7` 的 `SessionConfig.get_session_id()` 对包含 benchmark、benchmark_kwargs、agent、agent_kwargs、subset、task_id、model 的排序紧凑 JSON 取 SHA-256，保留前8个十六进制字符。它可用于依据完整配置枚举并核验候选 task_id，但这个32位结果本身没有可直接读出的题号，也不单列单次 trial 的序号。原生会话索引类能分别记录 task_id 和 session_id；目前公开的两个轨迹导出仓库均未发布可独立寻址的这一索引。[会话ID构造与原生索引](https://github.com/Exgentic/exgentic/blob/ae8d10f7f1e29d2b08d8a5d41bafa16836004998/src/exgentic/core/types/session.py#L183-L213)
+
+同一框架提交将原始 `task_id`、`num_trials` 和 `seed` 分别传给 τ，安装要求指定 `v0.1.3`。这确定了该版适配器的协议；还不能把某一历史会话绑定到该代码提交、τ版本或单次试次。固定发布的 chat/full 两个数据仓库分别有12/11个文件，包括9个 Parquet 分片；两仓都没有单独 `.json/.jsonl/.yaml/.yml/.zip` 配置或会话索引文件。chat 导出通过原表的列名重建数据，只专门改写 spans；没有展示将 `config_path` 转为题号、运行版本及原试次的映射代码。[适配器](https://github.com/Exgentic/exgentic/blob/ae8d10f7f1e29d2b08d8a5d41bafa16836004998/src/exgentic/benchmarks/tau2/tau2_eval.py#L150-L167) · [依赖版本](https://github.com/Exgentic/exgentic/blob/ae8d10f7f1e29d2b08d8a5d41bafa16836004998/src/exgentic/benchmarks/tau2/requirements.txt) · [导出脚本](https://huggingface.co/datasets/Exgentic/agent-llm-traces-v2/blob/ccd4c607cb708b4bb9e043bdc63a9013df35a9bc/scripts/build_agent_llm_traces.py#L238-L271) · [完整归档清单](https://huggingface.co/datasets/Exgentic/traces-v2/tree/3968af0707dd39ba31f9ad7cdb2e8c12ccd692ce)
+
+要解除限制，需要发布方提供带代码/环境版本和试次的原生 session index，或者完整有效配置、相同哈希实现和排除截断哈希冲突后的一对一核对。即便映射成功，仍需对照旧 τ 题族再计算独立新增数。本次未读取任何 Parquet 行、消息、事件或评分；原 v48 来源交付锁保持不变。

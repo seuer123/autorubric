@@ -1,0 +1,9 @@
+# Provenance of the two STATE Travel source submissions
+
+Both archives were posted by GaiaLogic's Simon Hegelich. In the original issue, attachment 30870948 corresponds to the full-model submission. The author subsequently explained that the original rule-learning method used training-set labels. The statement concerns how its source policy was developed; it does not establish test-label access on a particular episode. [Original submission](https://github.com/microsoft/STATE-Bench/issues/48) · [Author’s disclosure](https://github.com/microsoft/STATE-Bench/issues/48#issuecomment-5315646405)
+
+Attachment 31454649 corresponds to the submitted nano policy. The author describes label-free automatic learning from training trajectories and a separate human design step: engineers reviewed an earlier test run and adjusted prompting and behavior rules. The same post offers a version named gaia-nano-v3 that the author describes as never informed by testing. The only ZIP linked in that issue body is the test-informed submission. The earlier issue and their archived comments do not supply a separately identifiable ZIP for the alternative. [Nano submission and disclosure](https://github.com/microsoft/STATE-Bench/issues/51)
+
+Earlier searches of submissions, official trees, forks and named third-party projects did not verify an independent third publisher with aligned per-trial Travel logs. This limits claims about generalization to independently developed or test-naive source agents. The v33 experiment's new trial selection remains separate from how those historical agents were developed. This check used issue metadata only and did not touch new cases, archive members or reference results. [Bounded prior source search](../../../scale_v17_dev/source_candidate/ADDITIONAL_SOURCES.md)
+
+Run `python3 -B audit.py` to verify the exact attachment links, authorship, issue-body and disclosure hashes against the cached metadata and earlier source archive receipts.

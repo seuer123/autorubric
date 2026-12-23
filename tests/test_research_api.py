@@ -29,6 +29,22 @@ class ResearchRoutes(unittest.TestCase):
         handler.respond = mock.Mock()
         return handler
 
+    def test_web_pilot_loads_compact_frozen_evidence_without_models(self):
+        handler = self.handler("/api/web-pilot")
+        handler.do_GET()
+        result, = handler.respond.call_args.args
+        self.assertEqual(handler.server.lab.mock_calls, [])
+        self.assertEqual([task["id"] for task in result["tasks"]], ["webarena.24", "webarena.40"])
+        self.assertEqual(set(result["by_method"]), {"strong", "scoped"})
+        for task in result["tasks"]:
+            self.assertEqual([row["id"] for row in task["roles"]], ["S1", "S2", "Q1", "Q2"])
+            self.assertEqual([row["id"] for row in task["queries"]], ["Q1", "Q2"])
+            for row in task["queries"]:
+                self.assertEqual({j["method"] for j in row["judgments"]}, {"strong", "scoped"})
+                self.assertIn("事件 0", row["excerpt"])
+                self.assertGreater(row["reference_count"], 0)
+        self.assertLess(len(json.dumps(result, ensure_ascii=False).encode()), 40_000)
+
     def test_overview_contains_fixture_and_no_query_reference_labels(self):
         handler = self.handler("/api/research")
         with mock.patch("lab.model.ModelClient.complete", side_effect=AssertionError("model forbidden")):

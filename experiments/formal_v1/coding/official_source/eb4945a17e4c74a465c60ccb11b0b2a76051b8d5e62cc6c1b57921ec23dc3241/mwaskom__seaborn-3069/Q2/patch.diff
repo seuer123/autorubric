@@ -1,0 +1,50 @@
+diff --git a/seaborn/_core/plot.py b/seaborn/_core/plot.py
+index 4f0290a4..e1c746e3 100644
+--- a/seaborn/_core/plot.py
++++ b/seaborn/_core/plot.py
+@@ -1627,14 +1627,42 @@ class Plotter:
+ 
+     def _finalize_figure(self, p: Plot) -> None:
+ 
++        from seaborn._core.scales import Nominal
+         for sub in self._subplots:
+             ax = sub["ax"]
+             for axis in "xy":
+                 axis_key = sub[axis]
++                axis_obj = getattr(ax, f"{axis}axis")
++
++                # Nominal scale behavior: set axis limits, disable grid, invert y axis
++                if axis_key in self._scales and isinstance(self._scales[axis_key], Nominal):
++                    # Get the number of ticks for computing default limits
++                    nticks = len(axis_obj.get_major_locator()())
++                    # Default limits: +/- 0.5 from first/last tick (inverted for y axis)
++                    default_lo, default_hi = -.5, nticks - .5
++                    if axis == "y":
++                        default_lo, default_hi = default_hi, default_lo
++
++                    # Override with user-specified limits if provided
++                    if axis_key in p._limits:
++                        convert_units = axis_obj.convert_units
++                        a, b = p._limits[axis_key]
++                        lo = default_lo if a is None else convert_units(a)
++                        hi = default_hi if b is None else convert_units(b)
++                        if isinstance(a, str):
++                            lo = cast(float, lo) - 0.5
++                        if isinstance(b, str):
++                            hi = cast(float, hi) + 0.5
++                        ax.set(**{f"{axis}lim": (lo, hi)})
++                    else:
++                        ax.set(**{f"{axis}lim": (default_lo, default_hi)})
++
++                    # Disable grid on the categorical axis
++                    axis_obj.grid(False)
+ 
+-                # Axis limits
+-                if axis_key in p._limits:
+-                    convert_units = getattr(ax, f"{axis}axis").convert_units
++                # For non-Nominal scales, handle limits as before
++                elif axis_key in p._limits:
++                    convert_units = axis_obj.convert_units
+                     a, b = p._limits[axis_key]
+                     lo = a if a is None else convert_units(a)
+                     hi = b if b is None else convert_units(b)

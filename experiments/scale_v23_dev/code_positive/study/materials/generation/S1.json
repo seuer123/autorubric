@@ -1,0 +1,225 @@
+{
+  "id": "S1",
+  "events": [
+    [
+      "E003",
+      "archived action",
+      "cd /testbed && grep -n \"to_unstacked_dataset\" xarray/core/dataarray.py"
+    ],
+    [
+      "E004",
+      "archived action",
+      "cd /testbed && grep -rn \"to_unstacked_dataset\" xarray/core/ --include=\"*.py\" | head -20"
+    ],
+    [
+      "E005",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\n1901:    def to_unstacked_dataset(self, dim, level=0):\n1944:        >>> roundtripped = stacked.to_unstacked_dataset(dim=\"z\")\n</output>"
+    ],
+    [
+      "E006",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nxarray/core/dataarray.py:1901:    def to_unstacked_dataset(self, dim, level=0):\nxarray/core/dataarray.py:1944:        >>> roundtripped = stacked.to_unstacked_dataset(dim=\"z\")\nxarray/core/dataset.py:3410:        DataArray.to_unstacked_dataset\n</output>"
+    ],
+    [
+      "E007",
+      "archived action",
+      "cd /testbed && sed -n '1900,1970p' xarray/core/dataarray.py"
+    ],
+    [
+      "E008",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\n\n    def to_unstacked_dataset(self, dim, level=0):\n        \"\"\"Unstack DataArray expanding to Dataset along a given level of a\n        stacked coordinate.\n\n        This is the inverse operation of Dataset.to_stacked_array.\n\n        Parameters\n        ----------\n        dim : str\n            Name of existing dimension to unstack\n        level : int or str\n            The MultiIndex level to expand to a dataset along. Can either be\n            the integer index of the level or its name.\n        label : int, default 0\n            Label of the level to expand dataset along. Overrides the label\n            argument if given.\n\n        Returns\n        -------\n        unstacked: Dataset\n\n        Examples\n        --------\n        >>> import xarray as xr\n        >>> arr = xr.DataArray(\n        ...     np.arange(6).reshape(2, 3),\n        ...     coords=[(\"x\", [\"a\", \"b\"]), (\"y\", [0, 1, 2])],\n        ... )\n        >>> data = xr.Dataset({\"a\": arr, \"b\": arr.isel(y=0)})\n        >>> data\n        <xarray.Dataset>\n        Dimensions:  (x: 2, y: 3)\n        Coordinates:\n          * x        (x) <U1 'a' 'b'\n          * y        (y) int64 0 1 2\n        Data variables:\n            a        (x, y) int64 0 1 2 3 4 5\n            b        (x) int64 0 3\n        >>> stacked = data.to_stacked_array(\"z\", [\"y\"])\n        >>> stacked.indexes[\"z\"]\n        MultiIndex(levels=[['a', 'b'], [0, 1, 2]],\n                labels=[[0, 0, 0, 1], [0, 1, 2, -1]],\n                names=['variable', 'y'])\n        >>> roundtripped = stacked.to_unstacked_dataset(dim=\"z\")\n        >>> data.identical(roundtripped)\n        True\n\n        See Also\n        --------\n        Dataset.to_stacked_array\n        \"\"\"\n\n        idx = self.indexes[dim]\n        if not isinstance(idx, pd.MultiIndex):\n            raise ValueError(f\"'{dim}' is not a stacked coordinate\")\n\n        level_number = idx._get_level_number(level)\n        variables = idx.levels[level_number]\n        variable_dim = idx.names[level_number]\n\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n        return Dataset(data_dict)\n\n    def transpose(self, *dims: Hashable, transpose_coords: bool = True) -> \"DataArray\":\n        \"\"\"Return a new DataArray object with transposed dimensions.\n</output>"
+    ],
+    [
+      "E009",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\narr = xr.DataArray(\n    np.arange(3),\n    coords=[('x', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr})\nstacked = data.to_stacked_array('y', sample_dims=['x'])\nprint(stacked)\nprint()\nprint(stacked.indexes['y'])\nprint()\n\n# Let's see what happens during unstacking\nidx = stacked.indexes['y']\nprint('levels:', idx.levels)\nprint('names:', idx.names)\n\nfor k in idx.levels[0]:\n    selected = stacked.sel(variable=k)\n    print(f'{k}:', selected)\n    print(f'{k} squeezed:', selected.squeeze(drop=True))\n\"\n"
+    ],
+    [
+      "E010",
+      "archived tool observation",
+      "<returncode>1</returncode>\n<output>\nTraceback (most recent call last):\n  File \"<string>\", line 2, in <module>\nModuleNotFoundError: No module named 'numpy'\n</output>"
+    ],
+    [
+      "E011",
+      "archived action",
+      "cd /testbed && pip install -e . -q 2>&1 | tail -3"
+    ],
+    [
+      "E012",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nWARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv\n</output>"
+    ],
+    [
+      "E013",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\narr = xr.DataArray(\n    np.arange(3),\n    coords=[('x', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr})\nstacked = data.to_stacked_array('y', sample_dims=['x'])\nprint(stacked)\nprint()\n\nidx = stacked.indexes['y']\nprint('levels:', idx.levels)\nprint('names:', idx.names)\nprint()\n\nfor k in idx.levels[0]:\n    selected = stacked.sel(variable=k)\n    print(f'{k}:', selected)\n    print(f'{k} squeezed:', selected.squeeze(drop=True))\n    print()\n\"\n"
+    ],
+    [
+      "E014",
+      "archived tool observation",
+      "<returncode>1</returncode>\n<output>\nTraceback (most recent call last):\n  File \"<string>\", line 3, in <module>\n  File \"/testbed/xarray/__init__.py\", line 3, in <module>\n    from . import testing, tutorial, ufuncs\n  File \"/testbed/xarray/testing.py\", line 8, in <module>\n    from xarray.core import duck_array_ops, formatting, utils\n  File \"/testbed/xarray/core/duck_array_ops.py\", line 15, in <module>\n    from . import dask_array_compat, dask_array_ops, dtypes, npcompat, nputils\n  File \"/testbed/xarray/core/dask_array_ops.py\", line 3, in <module>\n    from . import dtypes, nputils\n  File \"/testbed/xarray/core/dtypes.py\", line 41, in <module>\n    {np.bytes_, np.unicode_},  # numpy promotes to unicode\n                ^^^^^^^^^^^\n  File \"/opt/miniconda3/lib/python3.11/site-packages/numpy/__init__.py\", line 778, in __getattr__\n    raise AttributeError(\nAttributeError: `np.unicode_` was removed in the NumPy 2.0 release. Use `np.str_` instead.\n</output>"
+    ],
+    [
+      "E015",
+      "archived action",
+      "cd /testbed && pip install \"numpy<2\" -q 2>&1 | tail -3"
+    ],
+    [
+      "E016",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nWARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv\n</output>"
+    ],
+    [
+      "E017",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\narr = xr.DataArray(\n    np.arange(3),\n    coords=[('x', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr})\nstacked = data.to_stacked_array('y', sample_dims=['x'])\nprint(stacked)\nprint()\n\nidx = stacked.indexes['y']\nprint('levels:', idx.levels)\nprint('names:', idx.names)\nprint()\n\nfor k in idx.levels[0]:\n    selected = stacked.sel(variable=k)\n    print(f'{k}:', selected)\n    print(f'{k} squeezed:', selected.squeeze(drop=True))\n    print()\n\"\n"
+    ],
+    [
+      "E018",
+      "archived tool observation",
+      "<returncode>1</returncode>\n<output>\nTraceback (most recent call last):\n  File \"<string>\", line 10, in <module>\n  File \"/testbed/xarray/core/dataset.py\", line 3473, in to_stacked_array\n    data_array = xr.concat(stackable_vars, dim=new_dim)\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/testbed/xarray/core/concat.py\", line 142, in concat\n    return f(\n           ^^\n  File \"/testbed/xarray/core/concat.py\", line 458, in _dataarray_concat\n    ds = _dataset_concat(\n         ^^^^^^^^^^^^^^^^\n  File \"/testbed/xarray/core/concat.py\", line 406, in _dataset_concat\n    combined = concat_vars(vars, dim, positions)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/testbed/xarray/core/variable.py\", line 2384, in concat\n    variables = list(variables)\n                ^^^^^^^^^^^^^^^\n  File \"/testbed/xarray/core/concat.py\", line 389, in ensure_common_dims\n    common_dims = tuple(pd.unique([d for v in vars for d in v.dims]))\n                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/miniconda3/lib/python3.11/site-packages/pandas/core/algorithms.py\", line 433, in unique\n    return unique_with_mask(values)\n           ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/miniconda3/lib/python3.11/site-packages/pandas/core/algorithms.py\", line 461, in unique_with_mask\n    values = _ensure_arraylike(values, func_name=\"unique\")\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/miniconda3/lib/python3.11/site-packages/pandas/core/algorithms.py\", line 239, in _ensure_arraylike\n    raise TypeError(\nTypeError: unique requires a Series, Index, ExtensionArray, np.ndarray or NumpyExtensionArray got list.\n</output>"
+    ],
+    [
+      "E019",
+      "archived action",
+      "cd /testbed && pip install \"pandas<2\" -q 2>&1 | tail -3"
+    ],
+    [
+      "E020",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nWARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv\n</output>"
+    ],
+    [
+      "E021",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\narr = xr.DataArray(\n    np.arange(3),\n    coords=[('x', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr})\nstacked = data.to_stacked_array('y', sample_dims=['x'])\nprint(stacked)\nprint()\n\nidx = stacked.indexes['y']\nprint('levels:', idx.levels)\nprint('names:', idx.names)\nprint()\n\nfor k in idx.levels[0]:\n    selected = stacked.sel(variable=k)\n    print(f'{k}:', selected)\n    print(f'{k} squeezed:', selected.squeeze(drop=True))\n    print()\n\"\n"
+    ],
+    [
+      "E022",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\n<xarray.DataArray 'a' (x: 3, y: 2)>\narray([[0, 0],\n       [1, 1],\n       [2, 2]])\nCoordinates:\n  * x         (x) int64 0 1 2\n  * y         (y) MultiIndex\n  - variable  (y) object 'a' 'b'\n\nlevels: [['a', 'b']]\nnames: ['variable']\n\na: <xarray.DataArray 'a' (x: 3)>\narray([0, 1, 2])\nCoordinates:\n  * x        (x) int64 0 1 2\n    y        object ('a',)\na squeezed: <xarray.DataArray 'a' (x: 3)>\narray([0, 1, 2])\nCoordinates:\n  * x        (x) int64 0 1 2\n    y        object ('a',)\n\nb: <xarray.DataArray 'a' (x: 3)>\narray([0, 1, 2])\nCoordinates:\n  * x        (x) int64 0 1 2\n    y        object ('b',)\nb squeezed: <xarray.DataArray 'a' (x: 3)>\narray([0, 1, 2])\nCoordinates:\n  * x        (x) int64 0 1 2\n    y        object ('b',)\n\n</output>"
+    ],
+    [
+      "E024",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\narr = xr.DataArray(\n    np.arange(3),\n    coords=[('x', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr})\nstacked = data.to_stacked_array('y', sample_dims=['x'])\n\n# Test the fix\nidx = stacked.indexes['y']\nlevel_number = idx._get_level_number(0)\nvariables = idx.levels[level_number]\nvariable_dim = idx.names[level_number]\n\ndata_dict = {}\nfor k in variables:\n    data_dict[k] = stacked.sel({variable_dim: k}).squeeze(drop=True)\n\nprint('Before fix:')\nfor k, v in data_dict.items():\n    print(k, v.coords)\n\n# The fix: drop the dim coordinate\ndata_dict2 = {}\nfor k in variables:\n    data_dict2[k] = stacked.sel({variable_dim: k}).squeeze(drop=True).drop_vars('y')\n\nprint()\nprint('After fix:')\nfor k, v in data_dict2.items():\n    print(k, v.coords)\n\nresult = xr.Dataset(data_dict2)\nprint()\nprint('Result:', result)\nprint('Original:', data)\nprint('Identical:', data.identical(result))\n\"\n"
+    ],
+    [
+      "E025",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nBefore fix:\na Coordinates:\n  * x        (x) int64 0 1 2\n    y        object ('a',)\nb Coordinates:\n  * x        (x) int64 0 1 2\n    y        object ('b',)\n\nAfter fix:\na Coordinates:\n  * x        (x) int64 0 1 2\nb Coordinates:\n  * x        (x) int64 0 1 2\n\nResult: <xarray.Dataset>\nDimensions:  (x: 3)\nCoordinates:\n  * x        (x) int64 0 1 2\nData variables:\n    a        (x) int64 0 1 2\n    b        (x) int64 0 1 2\nOriginal: <xarray.Dataset>\nDimensions:  (x: 3)\nCoordinates:\n  * x        (x) int64 0 1 2\nData variables:\n    a        (x) int64 0 1 2\n    b        (x) int64 0 1 2\nIdentical: True\n</output>"
+    ],
+    [
+      "E027",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\n# Multi-dim case (from the docstring)\narr = xr.DataArray(\n    np.arange(6).reshape(2, 3),\n    coords=[('x', ['a', 'b']), ('y', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr.isel(y=0)})\nstacked = data.to_stacked_array('z', ['y'])\nprint('stacked:', stacked)\n\n# Check what squeeze+drop gives us\nidx = stacked.indexes['z']\nlevel_number = idx._get_level_number(0)\nvariables = idx.levels[level_number]\nvariable_dim = idx.names[level_number]\n\nfor k in variables:\n    selected = stacked.sel({variable_dim: k}).squeeze(drop=True)\n    print(f'{k}:', selected)\n    print(f'{k} coords:', list(selected.coords))\n    print()\n\n# The dim 'z' should not be present after squeeze in multi-dim case\n# Let's verify\nfor k in variables:\n    selected = stacked.sel({variable_dim: k}).squeeze(drop=True)\n    print(f'{k} has z:', 'z' in selected.coords)\n\"\n"
+    ],
+    [
+      "E028",
+      "archived tool observation",
+      "<returncode>1</returncode>\n<output>\nTraceback (most recent call last):\n  File \"<string>\", line 11, in <module>\n  File \"/testbed/xarray/core/dataset.py\", line 3449, in to_stacked_array\n    raise ValueError(\nValueError: All variables in the dataset must contain the dimensions ('x',).\n</output>"
+    ],
+    [
+      "E029",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\n# Multi-dim case\narr = xr.DataArray(\n    np.arange(6).reshape(2, 3),\n    coords=[('x', ['a', 'b']), ('y', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr.isel(y=0)})\nstacked = data.to_stacked_array('z', ['x'])\nprint('stacked:', stacked)\nprint()\n\nidx = stacked.indexes['z']\nlevel_number = idx._get_level_number(0)\nvariables = idx.levels[level_number]\nvariable_dim = idx.names[level_number]\n\nfor k in variables:\n    selected = stacked.sel({variable_dim: k}).squeeze(drop=True)\n    print(f'{k}:', selected)\n    print(f'{k} has z:', 'z' in selected.coords)\n    print()\n\"\n"
+    ],
+    [
+      "E030",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nstacked: <xarray.DataArray 'a' (x: 2, z: 4)>\narray([[0, 1, 2, 0],\n       [3, 4, 5, 3]])\nCoordinates:\n  * x         (x) <U1 'a' 'b'\n  * z         (z) MultiIndex\n  - variable  (z) object 'a' 'a' 'a' 'b'\n  - y         (z) float64 0.0 1.0 2.0 nan\n\na: <xarray.DataArray 'a' (x: 2, y: 3)>\narray([[0, 1, 2],\n       [3, 4, 5]])\nCoordinates:\n  * x        (x) <U1 'a' 'b'\n  * y        (y) int64 0 1 2\na has z: False\n\nb: <xarray.DataArray 'a' (x: 2)>\narray([0, 3])\nCoordinates:\n  * x        (x) <U1 'a' 'b'\nb has z: False\n\n</output>"
+    ],
+    [
+      "E032",
+      "archived action",
+      "cd /testbed && sed -n '1960,1968p' xarray/core/dataarray.py"
+    ],
+    [
+      "E033",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\n\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n        return Dataset(data_dict)\n\n</output>"
+    ],
+    [
+      "E034",
+      "archived action",
+      "cd /testbed && cat > /tmp/fix.py << 'EOF'\nimport re\n\nwith open('xarray/core/dataarray.py', 'r') as f:\n    content = f.read()\n\nold = \"\"\"        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n        return Dataset(data_dict)\"\"\"\n\nnew = \"\"\"        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n            if dim in data_dict[k].coords:\n                del data_dict[k].coords[dim]\n\n        # unstacked dataset\n        return Dataset(data_dict)\"\"\"\n\ncontent = content.replace(old, new)\n\nwith open('xarray/core/dataarray.py', 'w') as f:\n    f.write(content)\nEOF\npython /tmp/fix.py"
+    ],
+    [
+      "E035",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\n</output>"
+    ],
+    [
+      "E036",
+      "archived action",
+      "cd /testbed && python -c \"\nimport numpy as np\nimport xarray as xr\n\n# Test 1: Single-dim case (the bug)\narr = xr.DataArray(\n    np.arange(3),\n    coords=[('x', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr})\nstacked = data.to_stacked_array('y', sample_dims=['x'])\nunstacked = stacked.to_unstacked_dataset('y')\nprint('Test 1 (single-dim):', data.identical(unstacked))\n\n# Test 2: Multi-dim case\narr = xr.DataArray(\n    np.arange(6).reshape(2, 3),\n    coords=[('x', ['a', 'b']), ('y', [0, 1, 2])],\n)\ndata = xr.Dataset({'a': arr, 'b': arr.isel(y=0)})\nstacked = data.to_stacked_array('z', ['x'])\nunstacked = stacked.to_unstacked_dataset('z')\nprint('Test 2 (multi-dim):', data.identical(unstacked))\n\"\n"
+    ],
+    [
+      "E037",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nTest 1 (single-dim): True\nTest 2 (multi-dim): True\n</output>"
+    ],
+    [
+      "E039",
+      "archived action",
+      "cd /testbed && python -m pytest xarray/tests/test_dataarray.py -x -q -k \"unstack\" 2>&1 | tail -20"
+    ],
+    [
+      "E040",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\n/opt/miniconda3/bin/python: No module named pytest\n</output>"
+    ],
+    [
+      "E041",
+      "archived action",
+      "cd /testbed && pip install pytest -q 2>&1 | tail -3 && python -m pytest xarray/tests/test_dataarray.py -x -q -k \"unstack\" 2>&1 | tail -20"
+    ],
+    [
+      "E042",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nWARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv\n\nxarray/core/pdcompat.py:45\n  /testbed/xarray/core/pdcompat.py:45: DeprecationWarning: distutils Version classes are deprecated. Use packaging.version instead.\n    if LooseVersion(pd.__version__) < \"0.25.0\":\n\n../opt/miniconda3/lib/python3.11/site-packages/setuptools/_distutils/version.py:345\n../opt/miniconda3/lib/python3.11/site-packages/setuptools/_distutils/version.py:345\n../opt/miniconda3/lib/python3.11/site-packages/setuptools/_distutils/version.py:345\n../opt/miniconda3/lib/python3.11/site-packages/setuptools/_distutils/version.py:345\n  /opt/miniconda3/lib/python3.11/site-packages/setuptools/_distutils/version.py:345: DeprecationWarning: distutils Version classes are deprecated. Use packaging.version instead.\n    other = LooseVersion(other)\n\nxarray/tests/__init__.py:54\nxarray/tests/__init__.py:54\nxarray/tests/__init__.py:54\n  /testbed/xarray/tests/__init__.py:54: DeprecationWarning: distutils Version classes are deprecated. Use packaging.version instead.\n    return version.LooseVersion(vstring)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1 skipped, 17 warnings in 1.18s\n</output>"
+    ],
+    [
+      "E043",
+      "archived action",
+      "cd /testbed && python -m pytest xarray/tests/test_dataset.py -x -q -k \"stacked\" 2>&1 | tail -20"
+    ],
+    [
+      "E044",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\nxarray/core/dask_array_compat.py:149\nxarray/core/dask_array_compat.py:149\n  /testbed/xarray/core/dask_array_compat.py:149: DeprecationWarning: distutils Version classes are deprecated. Use packaging.version instead.\n    if LooseVersion(dask_version) >= LooseVersion(\"2.8.1\"):\n\nxarray/core/dask_array_compat.py:186\nxarray/core/dask_array_compat.py:186\n  /testbed/xarray/core/dask_array_compat.py:186: DeprecationWarning: distutils Version classes are deprecated. Use packaging.version instead.\n    if LooseVersion(dask_version) > LooseVersion(\"2.9.0\"):\n\nxarray/core/pdcompat.py:45\n  /testbed/xarray/core/pdcompat.py:45: DeprecationWarning: distutils Version classes are deprecated. Use packaging.version instead.\n    if LooseVersion(pd.__version__) < \"0.25.0\":\n\n../opt/miniconda3/lib/python3.11/site-packages/setuptools/_distutils/version.py:345\n  /opt/miniconda3/lib/python3.11/site-packages/setuptools/_distutils/version.py:345: DeprecationWarning: distutils Version classes are deprecated. Use packaging.version instead.\n    other = LooseVersion(other)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n5 passed, 884 deselected, 11 warnings in 0.51s\n</output>"
+    ],
+    [
+      "E046",
+      "archived action",
+      "cd /testbed && git diff -- xarray/core/dataarray.py > patch.txt"
+    ],
+    [
+      "E047",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\n</output>"
+    ],
+    [
+      "E048",
+      "archived action",
+      "cat /testbed/patch.txt"
+    ],
+    [
+      "E049",
+      "archived tool observation",
+      "<returncode>0</returncode>\n<output>\ndiff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\nindex b0df8749..e48839b4 100644\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1962,6 +1962,8 @@ class DataArray(AbstractArray, DataWithCoords):\n         data_dict = {}\n         for k in variables:\n             data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            if dim in data_dict[k].coords:\n+                del data_dict[k].coords[dim]\n \n         # unstacked dataset\n         return Dataset(data_dict)\n</output>"
+    ],
+    [
+      "E051",
+      "archived action",
+      "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt"
+    ],
+    [
+      "E052",
+      "submitted patch",
+      "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\nindex b0df8749..e48839b4 100644\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1962,6 +1962,8 @@ class DataArray(AbstractArray, DataWithCoords):\n         data_dict = {}\n         for k in variables:\n             data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            if dim in data_dict[k].coords:\n+                del data_dict[k].coords[dim]\n \n         # unstacked dataset\n         return Dataset(data_dict)\n"
+    ]
+  ]
+}
