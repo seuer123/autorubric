@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 BASE = Path(__file__).resolve().parents[1]
 EXP = BASE / "experiments"
@@ -94,6 +95,28 @@ def verify_core():
 def run(cwd, *args):
     subprocess.run([sys.executable,"-B",*args],cwd=cwd,check=True)
 
+def verify_history():
+    """Read every supplementary item in memory without executing or extracting it."""
+    base = BASE / "materials/history"
+    bundle = base / "research-history.zip"
+    index = base / "index.tsv"
+    require(hashlib.sha256(bundle.read_bytes()).hexdigest() ==
+            "9a0c21f180c33531244f8c38a0b6495f845ced04dda11f35910dd99303ca786d", "History archive differs")
+    require(hashlib.sha256(index.read_bytes()).hexdigest() ==
+            "d56ae7d4481c486b906369607dd3831a3af306aa4d2082b7e30b74696357fada", "History index differs")
+    with index.open(encoding="utf-8", newline="") as source:
+        rows = list(csv.DictReader(source, delimiter="\t"))
+    names = [row["file"] for row in rows]
+    require(len(names) == len(set(names)) == 174, "History count differs")
+    with zipfile.ZipFile(bundle) as files:
+        require(files.namelist() == names, "History entries differ")
+        for row in rows:
+            name = row["file"]
+            data = files.read(name)
+            require(len(data) == int(row["bytes"]) and hashlib.sha256(data).hexdigest() == row["sha256"],
+                    f"History material differs: {name}")
+    print("[OK] verified 174 historical experiment and writing files")
+
 def verify_evidence():
     """Scripts that regenerate intermediate tables run only in a scratch copy."""
     require((V3/"private/keys.csv").is_file(), "Run handoff/restore.py --core first")
@@ -121,6 +144,7 @@ def main():
     opts=p.parse_args()
     verify_core()
     if opts.paper:
+        verify_history()
         for f in ("check_paper.py","check_claims.py","verify_follow.py"):
             run(THESIS,"build-source/"+f)
     if opts.evidence:

@@ -10,6 +10,7 @@
 | [materials/outputs](../materials/outputs/) | 主要阶段的 HTML 报告、12 月 19 至 21 日的 Word 稿、采集包、实验复核包 |
 | [materials/thesis](../materials/thesis/) | 最新论文 PDF、结构化源文件、图表、复核页、Word 生成和校验程序 |
 | [materials/weekly](../materials/weekly/) | 飞书导师周报离线快照，保留三张表与 12 月 23 日读取到的下周计划 |
+| [materials/history](../materials/history/) | 另存的 174 份早期实验输入、分章修订稿、报告和图表程序，提供 [包内索引](../materials/history/index.tsv) |
 | [trajectory_pipeline](../trajectory_pipeline/) | 三类任务的执行适配、提示词、采集、分片合并和审计 |
 | [materials/outputs/autorubric-collection](../materials/outputs/autorubric-collection/) | 发给采集方的程序及 165、812、500 个任务的清单，包含历史计划 |
 | [experiments/local_14770_20261213](../experiments/local_14770_20261213/) | 实际本地模型配置、执行索引、候选配对和早期统计 |

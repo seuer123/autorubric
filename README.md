@@ -38,7 +38,7 @@ python3 -B handoff/restore.py --verify
 | 阅读最新实验代码 | [主实验](experiments/astra_v3_20261220/) · [设计记录](experiments/astra_v3_20261220/PLAN.md) · [补充实验](experiments/astra_v3_20261220/FOLLOWUP.md) |
 | 复核单个实例 | [下载或本地打开交互复核页](materials/thesis/viewer-current.html) · [结果字段](experiments/astra_v3_20261220/README.md) |
 | 继续采集模型轨迹 | [采集程序](trajectory_pipeline/README.md) · [实际采集配置](experiments/local_14770_20261213/source/experiment.local.json) · [三类提示词](materials/outputs/三类任务轨迹采集提示词.md) |
-| 查看历史工作 | [原始开题与调研材料](materials/originals/) · [阶段报告](materials/outputs/) · [原项目说明、原型界面和测试](README.legacy.md) |
+| 查看历史工作 | [原始开题与调研材料](materials/originals/) · [阶段报告](materials/outputs/) · [早期实验和论文过程材料](materials/history/) · [原项目说明、原型界面和测试](README.legacy.md) |
 | 检查归档内容 | [数据清单与恢复范围](handoff/DATA.md) · [分卷校验值](handoff/archives/manifest.json) |
 
 旧版报告保留发布时的文字、样本和模型设置。2026 年 12 月 20 日的主实验与补充实验是本次交接的结果依据。
